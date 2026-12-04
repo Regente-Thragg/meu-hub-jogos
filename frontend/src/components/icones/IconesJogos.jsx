@@ -47,3 +47,39 @@ export function IconeStop({ size = 64, className = '' }) {
     </svg>
   );
 }
+
+export function IconeVelha({ size = 64, className = '' }) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 64 64" className={className} aria-hidden="true">
+      <defs>
+        <linearGradient id="ico-velha-grade" x1="0" y1="0" x2="1" y2="1">
+          <stop offset="0" stopColor="#818cf8" />
+          <stop offset="1" stopColor="#38bdf8" />
+        </linearGradient>
+      </defs>
+      {/* Grade 3x3 */}
+      <path
+        d="M24,8 V56 M40,8 V56 M8,24 H56 M8,40 H56"
+        stroke="url(#ico-velha-grade)"
+        strokeWidth="3.5"
+        strokeLinecap="round"
+      />
+      {/* X no canto superior esquerdo */}
+      <path
+        d="M11,11 L19,19 M19,11 L11,19"
+        stroke="#34d399"
+        strokeWidth="3.5"
+        strokeLinecap="round"
+      />
+      {/* O no centro */}
+      <circle
+        cx="32"
+        cy="32"
+        r="4.5"
+        fill="none"
+        stroke="#fbbf24"
+        strokeWidth="3.5"
+      />
+    </svg>
+  );
+}

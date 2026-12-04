@@ -1,6 +1,7 @@
 import AdivinhaGame from './adivinha/AdivinhaGame';
 import StopGame from './stop/StopGame';
-import { IconeOrigami, IconeStop } from '../components/icones/IconesJogos';
+import VelhaGame from './velha/VelhaGame';
+import { IconeOrigami, IconeStop, IconeVelha } from '../components/icones/IconesJogos';
 
 // =====================================================================
 // CATÁLOGO DE JOGOS
@@ -40,6 +41,20 @@ export const JOGOS = [
       borda: 'hover:border-amber-500/60',
       botao: 'bg-amber-500 hover:bg-amber-400 text-slate-900',
       chip: 'text-amber-300',
+    },
+  },
+  {
+    id: 'velha',
+    nome: 'Jogo da Velha',
+    descricao: 'Alinhe três símbolos no tabuleiro e vença o duelo entre Admin e Convidado.',
+    jogadores: '2 jogadores',
+    Icone: IconeVelha,
+    Componente: VelhaGame,
+    tema: {
+      faixa: 'from-indigo-500/25 to-sky-500/5',
+      borda: 'hover:border-indigo-500/60',
+      botao: 'bg-indigo-600 hover:bg-indigo-500 text-white',
+      chip: 'text-indigo-300',
     },
   },
 ];

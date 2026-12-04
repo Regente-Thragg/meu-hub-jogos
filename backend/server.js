@@ -17,7 +17,7 @@ const io = new Server(server, {
 const salas = new Map();
 
 // Limite máximo de jogadores por jogo (inclui o admin)
-const LIMITES = { adivinha: 2, stop: 4 };
+const LIMITES = { adivinha: 2, stop: 4, velha: 2 };
 
 // Tempo (ms) que a vaga de quem desconectou fica reservada antes de ser liberada
 const GRACE_MS = 60_000;
@@ -202,6 +202,7 @@ io.on('connection', (socket) => {
       membros: new Map([[pid, socket.id]]), // playerId -> socket.id atual
       pendentes: new Map(),                 // socket.id -> timer da vaga reservada
       stop: jogo === 'stop' ? novoEstadoStop() : null,
+      estadoVelha: null,
     });
     socket.emit('sala-criada', {
       codigoSala,
@@ -282,6 +283,10 @@ io.on('connection', (socket) => {
       emitirLobbyStop(codigoSala, sala);
       socket.emit('estado-stop', estadoStop(sala)); // reenvia o estado para quem voltou
     }
+
+    if (sala.jogo === 'velha' && sala.estadoVelha) {
+      socket.emit('estado-velha', sala.estadoVelha);
+    }
   });
 
   socket.on('sair-sala', () => sairDaSala(socket));
@@ -289,6 +294,7 @@ io.on('connection', (socket) => {
   socket.on('acao-jogo', ({ codigoSala, dados }) => {
     const sala = salas.get(codigoSala);
     if (sala) {
+      if (sala.jogo === 'velha') sala.estadoVelha = dados;
       io.to(codigoSala).emit('atualizar-jogo', dados);
     }
   });
@@ -302,6 +308,15 @@ io.on('connection', (socket) => {
         io.to(codigoSala).emit('mudar-lideranca', { novoLider: sala.liderAtual });
       }
     }
+  });
+
+  // =========================================================
+  // EVENTOS DO JOGO DA VELHA (2 JOGADORES: ADMIN X CONVIDADO)
+  // =========================================================
+  socket.on('sincronizar-velha', ({ codigoSala }) => {
+    const sala = salas.get(codigoSala);
+    if (!sala || sala.jogo !== 'velha' || !sala.jogadores.includes(socket.id)) return;
+    socket.emit('estado-velha', sala.estadoVelha);
   });
 
   // =========================================================
