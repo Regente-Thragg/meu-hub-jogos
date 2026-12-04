@@ -4,6 +4,23 @@ import { JOGOS } from './games/catalogo';
 import ToastContainer from './components/Toast';
 import MenuJogos from './components/MenuJogos';
 
+// Sala atual guardada na aba, para retomar depois de recarregar ou reconectar
+const CHAVE_SESSAO = 'hub:sala';
+
+const lerSessao = () => {
+  try {
+    return JSON.parse(sessionStorage.getItem(CHAVE_SESSAO));
+  } catch {
+    return null;
+  }
+};
+const salvarSessao = (dados) => {
+  try { sessionStorage.setItem(CHAVE_SESSAO, JSON.stringify(dados)); } catch { /* ignora */ }
+};
+const limparSessao = () => {
+  try { sessionStorage.removeItem(CHAVE_SESSAO); } catch { /* ignora */ }
+};
+
 export default function App() {
   const [conectado, setConectado] = useState(socket.connected);
   const [codigoSala, setCodigoSala] = useState('');
@@ -13,6 +30,8 @@ export default function App() {
   const [totalJogadores, setTotalJogadores] = useState(1);
   const [lider, setLider] = useState('');
   const [toasts, setToasts] = useState([]);
+  // Se havia uma sala guardada, mostra "Reconectando..." em vez do menu até o servidor responder
+  const [reconectando, setReconectando] = useState(() => !!lerSessao());
 
   // Guarda o total anterior para saber se alguém entrou ou saiu
   const totalRef = useRef(1);
@@ -29,12 +48,22 @@ export default function App() {
   }, [removerToast]);
 
   useEffect(() => {
-    const aoConectar = () => setConectado(true);
+    // Se existe uma sala guardada, pede ao servidor para devolver a vaga
+    const tentarRetomarSessao = () => {
+      const sessao = lerSessao();
+      if (sessao?.codigoSala) socket.emit('reconectar-sala', { codigoSala: sessao.codigoSala });
+    };
+
+    const aoConectar = () => {
+      setConectado(true);
+      tentarRetomarSessao(); // roda na primeira conexão (página recarregada) e em cada reconexão
+    };
     const aoDesconectar = () => setConectado(false);
     socket.on('connect', aoConectar);
     socket.on('disconnect', aoDesconectar);
     // O socket pode ter conectado ANTES deste efeito rodar; sincroniza o estado atual
     setConectado(socket.connected);
+    if (socket.connected) tentarRetomarSessao();
 
     // Admin: sala criada
     socket.on('sala-criada', ({ codigoSala, lider, totalJogadores, jogo }) => {
@@ -44,6 +73,7 @@ export default function App() {
       setLider(lider);
       setTotalJogadores(total);
       if (jogo) setJogoAtual(jogo);
+      salvarSessao({ codigoSala, jogo });
       setEmJogo(true);
       notificar(`Sala ${codigoSala} criada! Compartilhe o código.`, 'sucesso');
     });
@@ -55,8 +85,35 @@ export default function App() {
       setLider(lider);
       setTotalJogadores(totalJogadores);
       if (jogo) setJogoAtual(jogo);
+      salvarSessao({ codigoSala, jogo });
       setEmJogo(true);
       notificar('Você entrou na sala!', 'sucesso');
+    });
+
+    // Voltou para a mesma vaga (recarregou a página ou a conexão caiu e voltou)
+    socket.on('sala-reconectada', ({ codigoSala, lider, totalJogadores, jogo }) => {
+      totalRef.current = totalJogadores;
+      setCodigoSala(codigoSala);
+      setLider(lider);
+      setTotalJogadores(totalJogadores);
+      if (jogo) setJogoAtual(jogo);
+      salvarSessao({ codigoSala, jogo });
+      setEmJogo(true);
+      setReconectando(false);
+      notificar('Reconectado à sala!', 'sucesso');
+    });
+
+    // A vaga já foi liberada (ou a sala não existe mais)
+    socket.on('sessao-expirada', () => {
+      limparSessao();
+      setReconectando(false);
+      setEmJogo(false);
+      setCodigoSala('');
+      setLider('');
+      setJogoAtual('');
+      setTotalJogadores(1);
+      totalRef.current = 1;
+      notificar('Sua sala não existe mais ou a vaga expirou. Entre novamente.', 'info');
     });
 
     // Contagem e líder atualizados (para todos na sala)
@@ -76,6 +133,7 @@ export default function App() {
     });
 
     socket.on('sala-encerrada', () => {
+      limparSessao();
       setEmJogo(false);
       setCodigoSala('');
       setLider('');
@@ -93,6 +151,8 @@ export default function App() {
       socket.off('disconnect', aoDesconectar);
       socket.off('sala-criada');
       socket.off('sala-entrada');
+      socket.off('sala-reconectada');
+      socket.off('sessao-expirada');
       socket.off('atualizar-sala');
       socket.off('mudar-lideranca');
       socket.off('sala-encerrada');
@@ -114,6 +174,7 @@ export default function App() {
 
   const voltarHome = () => {
     socket.emit('sair-sala');
+    limparSessao();
     setEmJogo(false);
     setCodigoSala('');
     setLider('');
@@ -122,11 +183,42 @@ export default function App() {
     totalRef.current = 1;
   };
 
+  // Desiste de retomar a sala e volta ao menu
+  const cancelarReconexao = () => {
+    limparSessao();
+    setReconectando(false);
+  };
+
   const JogoAtual = JOGOS.find((j) => j.id === jogoAtual)?.Componente;
+
+  if (reconectando) {
+    return (
+      <>
+        <ToastContainer toasts={toasts} remover={removerToast} />
+        <div className="min-h-screen bg-slate-900 text-white flex flex-col items-center justify-center gap-4 p-4">
+          <div className="w-14 h-14 border-4 border-emerald-500 border-t-transparent rounded-full animate-spin"></div>
+          <p className="text-lg text-emerald-300">Reconectando à sua sala...</p>
+          <button
+            onClick={cancelarReconexao}
+            className="text-sm text-slate-400 hover:text-white underline cursor-pointer"
+          >
+            Cancelar e voltar ao menu
+          </button>
+        </div>
+      </>
+    );
+  }
 
   return (
     <>
       <ToastContainer toasts={toasts} remover={removerToast} />
+
+      {/* Faixa de aviso quando a conexão cai no meio de uma partida */}
+      {emJogo && !conectado && (
+        <div className="fixed bottom-4 left-1/2 -translate-x-1/2 z-50 bg-amber-500 text-slate-900 font-semibold text-sm px-4 py-2 rounded-full shadow-lg animate-pulse">
+          Conexão perdida. Reconectando...
+        </div>
+      )}
 
       {emJogo && JogoAtual ? (
         <JogoAtual

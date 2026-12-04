@@ -19,6 +19,9 @@ const salas = new Map();
 // Limite máximo de jogadores por jogo (inclui o admin)
 const LIMITES = { adivinha: 2, stop: 4 };
 
+// Tempo (ms) que a vaga de quem desconectou fica reservada antes de ser liberada
+const GRACE_MS = 60_000;
+
 // --- CONFIGURAÇÕES DO STOP ---
 const MINIMO_STOP = 2;
 const ALFABETO = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ';
@@ -42,11 +45,21 @@ function montarLobbyStop(sala) {
     id,
     nome: i === 0 ? 'Admin' : `Jogador ${i + 1}`,
     pronto: sala.stop.prontos.has(id),
+    offline: sala.pendentes.has(id), // desconectado, com a vaga reservada
   }));
 }
 
 function emitirLobbyStop(codigo, sala) {
   io.to(codigo).emit('lobby-stop', { lobby: montarLobbyStop(sala) });
+}
+
+function estadoStop(sala) {
+  return {
+    categorias: sala.stop.categorias,
+    configurada: sala.stop.configurada,
+    emRodada: sala.stop.emRodada,
+    lobby: montarLobbyStop(sala),
+  };
 }
 
 // Inicia a rodada se (e somente se) todos os jogadores da sala estiverem prontos
@@ -74,38 +87,100 @@ function categoriasStopValidas(categorias) {
   );
 }
 
-// Remove o socket de qualquer sala em que esteja (usado em sair-sala e disconnect)
+// ---------------------------------------------------------------------
+// IDENTIDADE E RECONEXÃO
+// Cada navegador/aba manda um playerId estável. O socket.id muda a cada
+// reconexão, então a sala guarda o vínculo playerId -> socket.id atual.
+// ---------------------------------------------------------------------
+function idJogador(socket) {
+  return socket.handshake.auth?.playerId || socket.id;
+}
+
+function limparPendente(sala, id) {
+  const timer = sala.pendentes.get(id);
+  if (timer) clearTimeout(timer);
+  sala.pendentes.delete(id);
+}
+
+// O mesmo jogador voltou com um socket novo: transfere a vaga do id antigo para o novo
+function trocarSocket(codigo, sala, antigo, novo, pid) {
+  sala.jogadores = sala.jogadores.map((id) => (id === antigo ? novo : id));
+  if (sala.host === antigo) sala.host = novo;
+  if (sala.liderAtual === antigo) sala.liderAtual = novo;
+  if (sala.stop && sala.stop.prontos.delete(antigo)) sala.stop.prontos.add(novo);
+  limparPendente(sala, antigo);
+  sala.membros.set(pid, novo);
+  io.in(antigo).socketsLeave(codigo); // tira o socket antigo (se ainda estiver "vivo") da sala
+  console.log(`🔁 Jogador reconectado na sala [${codigo}]: ${antigo} -> ${novo}`);
+}
+
+// Remove de vez um jogador da sala (saída voluntária ou vaga que expirou)
+function removerJogador(codigo, sala, id) {
+  if (!sala.jogadores.includes(id)) return;
+
+  limparPendente(sala, id);
+  for (const [pid, sid] of sala.membros) {
+    if (sid === id) sala.membros.delete(pid);
+  }
+
+  if (sala.host === id) {
+    // Host saiu: encerra a sala para todos (menos para ele mesmo)
+    io.to(codigo).except(id).emit('sala-encerrada');
+    for (const timer of sala.pendentes.values()) clearTimeout(timer);
+    io.socketsLeave(codigo);
+    salas.delete(codigo);
+    console.log(`🗑️ Sala [${codigo}] encerrada (host saiu)`);
+    return;
+  }
+
+  sala.jogadores = sala.jogadores.filter((j) => j !== id);
+  io.in(id).socketsLeave(codigo);
+
+  // Se o participante era o líder, a liderança volta para o host
+  if (sala.liderAtual === id) sala.liderAtual = sala.host;
+  io.to(codigo).emit('atualizar-sala', {
+    totalJogadores: sala.jogadores.length,
+    lider: sala.liderAtual,
+  });
+
+  if (sala.stop) {
+    sala.stop.prontos.delete(id);
+    emitirLobbyStop(codigo, sala);
+    tentarIniciarStop(codigo, sala); // se só faltava quem saiu, a rodada começa
+  }
+  console.log(`👋 ${id} saiu da sala [${codigo}]`);
+}
+
+// Saída voluntária ("Sair da Sala"): libera a vaga na hora
 function sairDaSala(socket) {
+  for (const [codigo, sala] of salas) {
+    removerJogador(codigo, sala, socket.id);
+  }
+}
+
+// Queda de conexão: reserva a vaga por GRACE_MS para o jogador poder voltar
+function aoDesconectar(socket) {
   for (const [codigo, sala] of salas) {
     if (!sala.jogadores.includes(socket.id)) continue;
 
-    if (sala.host === socket.id) {
-      // Host saiu: encerra a sala para todos
-      socket.to(codigo).emit('sala-encerrada');
-      io.socketsLeave(codigo);
-      salas.delete(codigo);
-      console.log(`🗑️ Sala [${codigo}] encerrada (host saiu)`);
-    } else {
-      sala.jogadores = sala.jogadores.filter((id) => id !== socket.id);
-      socket.leave(codigo);
-      // Se o participante era o líder, a liderança volta para o host
-      if (sala.liderAtual === socket.id) sala.liderAtual = sala.host;
-      io.to(codigo).emit('atualizar-sala', {
-        totalJogadores: sala.jogadores.length,
-        lider: sala.liderAtual,
-      });
-
-      if (sala.stop) {
-        sala.stop.prontos.delete(socket.id);
-        emitirLobbyStop(codigo, sala);
-        tentarIniciarStop(codigo, sala); // se só faltava quem saiu, a rodada começa
-      }
-      console.log(`👋 ${socket.id} saiu da sala [${codigo}]`);
+    const id = socket.id;
+    if (sala.stop) {
+      sala.stop.prontos.delete(id); // quem está offline não conta como pronto
+      emitirLobbyStop(codigo, sala);
     }
+
+    limparPendente(sala, id);
+    const timer = setTimeout(() => {
+      sala.pendentes.delete(id);
+      removerJogador(codigo, sala, id);
+    }, GRACE_MS);
+    sala.pendentes.set(id, timer);
+    console.log(`⏳ ${id} sem conexão na sala [${codigo}]: vaga reservada por ${GRACE_MS / 1000}s`);
   }
 }
 
 io.on('connection', (socket) => {
+  const pid = idJogador(socket);
   console.log(`🔌 Novo usuário conectado: ${socket.id}`);
 
   socket.on('criar-sala', ({ codigoSala, jogo }) => {
@@ -124,6 +199,8 @@ io.on('connection', (socket) => {
       host: socket.id,
       liderAtual: socket.id,
       jogadores: [socket.id],
+      membros: new Map([[pid, socket.id]]), // playerId -> socket.id atual
+      pendentes: new Map(),                 // socket.id -> timer da vaga reservada
       stop: jogo === 'stop' ? novoEstadoStop() : null,
     });
     socket.emit('sala-criada', {
@@ -143,6 +220,10 @@ io.on('connection', (socket) => {
       return;
     }
 
+    // Mesmo jogador voltando (ex.: recarregou a página): reaproveita a vaga dele
+    const antigo = sala.membros.get(pid);
+    if (antigo && antigo !== socket.id) trocarSocket(codigoSala, sala, antigo, socket.id, pid);
+
     const limiteJogadores = LIMITES[sala.jogo] ?? 2;
 
     if (!sala.jogadores.includes(socket.id)) {
@@ -151,6 +232,7 @@ io.on('connection', (socket) => {
         return;
       }
       sala.jogadores.push(socket.id);
+      sala.membros.set(pid, socket.id);
     }
 
     socket.join(codigoSala);
@@ -171,6 +253,35 @@ io.on('connection', (socket) => {
 
     if (sala.stop) emitirLobbyStop(codigoSala, sala);
     console.log(`👥 Usuário ${socket.id} entrou na sala [${codigoSala}] (${sala.jogadores.length}/${limiteJogadores})`);
+  });
+
+  // Retoma a sala depois de recarregar a página ou de uma queda de conexão
+  socket.on('reconectar-sala', ({ codigoSala }) => {
+    const sala = salas.get(codigoSala);
+    const antigo = sala?.membros.get(pid);
+    if (!sala || !antigo) {
+      socket.emit('sessao-expirada');
+      return;
+    }
+
+    if (antigo !== socket.id) trocarSocket(codigoSala, sala, antigo, socket.id, pid);
+    socket.join(codigoSala);
+
+    socket.emit('sala-reconectada', {
+      codigoSala,
+      jogo: sala.jogo,
+      lider: sala.liderAtual,
+      totalJogadores: sala.jogadores.length,
+    });
+    io.to(codigoSala).emit('atualizar-sala', {
+      totalJogadores: sala.jogadores.length,
+      lider: sala.liderAtual,
+    });
+
+    if (sala.stop) {
+      emitirLobbyStop(codigoSala, sala);
+      socket.emit('estado-stop', estadoStop(sala)); // reenvia o estado para quem voltou
+    }
   });
 
   socket.on('sair-sala', () => sairDaSala(socket));
@@ -201,12 +312,7 @@ io.on('connection', (socket) => {
   socket.on('sincronizar-stop', ({ codigoSala }) => {
     const sala = salas.get(codigoSala);
     if (!sala?.stop || !sala.jogadores.includes(socket.id)) return;
-    socket.emit('estado-stop', {
-      categorias: sala.stop.categorias,
-      configurada: sala.stop.configurada,
-      emRodada: sala.stop.emRodada,
-      lobby: montarLobbyStop(sala),
-    });
+    socket.emit('estado-stop', estadoStop(sala));
   });
 
   // Só o admin escolhe as categorias; os demais veem em tempo real
@@ -287,9 +393,9 @@ io.on('connection', (socket) => {
     });
   });
 
-  socket.on('disconnect', () => {
-    console.log(`❌ Usuário desconectado: ${socket.id}`);
-    sairDaSala(socket);
+  socket.on('disconnect', (motivo) => {
+    console.log(`❌ Usuário desconectado: ${socket.id} (${motivo})`);
+    aoDesconectar(socket);
   });
 });
 

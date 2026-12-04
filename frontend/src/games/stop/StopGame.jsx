@@ -63,7 +63,19 @@ export default function StopGame({ socket, codigoSala, voltarHome, totalJogadore
       setConfigurada(configurada);
       setEmRodada(emRodada);
       setLobby(lobby);
-      if (souAdminRef.current && !configurada && etapaRef.current === 'ESPERANDO') setEtapa('CONFIGURAR');
+
+      if (souAdminRef.current) {
+        if (!configurada && etapaRef.current === 'ESPERANDO') setEtapa('CONFIGURAR');
+        // Admin que voltou (recarregou a página): se as categorias já foram confirmadas, vai direto ao lobby
+        if (configurada && etapaRef.current === 'CONFIGURAR') setEtapa('ESPERANDO');
+      }
+
+      // Voltou de uma queda de conexão e a rodada acabou enquanto estava offline: envia o que já tinha digitado
+      if (etapaRef.current === 'JOGANDO' && !emRodada && !jaEnviouRef.current) {
+        jaEnviouRef.current = true;
+        socket.emit('enviar-respostas-stop', { codigoSala, respostas: respostasRef.current });
+        setEtapa('REVISAO');
+      }
     };
 
     const aoConfigurarCategorias = ({ categorias }) => setCategoriasSelecionadas(categorias);
@@ -337,7 +349,9 @@ export default function StopGame({ socket, codigoSala, voltarHome, totalJogadore
                     }`}
                   >
                     <span className="font-semibold truncate">{j.nome}{j.id === socket.id ? ' (Você)' : ''}</span>
-                    {j.pronto ? (
+                    {j.offline ? (
+                      <span className="text-amber-400 flex items-center gap-1 text-xs animate-pulse"><Clock size={14} /> Reconectando...</span>
+                    ) : j.pronto ? (
                       <span className="text-emerald-400 flex items-center gap-1 text-xs"><Check size={14} /> Pronto</span>
                     ) : (
                       <span className="text-slate-400 flex items-center gap-1 text-xs"><Clock size={14} /> Aguardando</span>
