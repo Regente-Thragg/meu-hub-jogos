@@ -22,6 +22,29 @@ const LIMITES = { adivinha: 2, stop: 4, velha: 2 };
 // Tempo (ms) que a vaga de quem desconectou fica reservada antes de ser liberada
 const GRACE_MS = 60_000;
 
+// --- CONFIGURAÇÕES DO JOGO DA VELHA ---
+function novoEstadoVelha({ placar = { admin: 0, convidado: 0, empates: 0 }, primeiraPartida = false } = {}) {
+  const simboloAdmin = Math.random() < 0.5 ? 'X' : 'O';
+  const simboloConvidado = simboloAdmin === 'X' ? 'O' : 'X';
+  // Na 1ª partida o Admin sempre começa (com a letra sorteada); nas seguintes, sorteia quem começa
+  const turnoSimbolo = primeiraPartida
+    ? simboloAdmin
+    : Math.random() < 0.5
+    ? 'X'
+    : 'O';
+
+  return {
+    tabuleiro: Array(9).fill(null),
+    simboloAdmin,
+    simboloConvidado,
+    turnoSimbolo,
+    vencedorSimbolo: null,
+    linhaVencedora: [],
+    empate: false,
+    placar,
+  };
+}
+
 // --- CONFIGURAÇÕES DO STOP ---
 const MINIMO_STOP = 2;
 const ALFABETO = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ';
@@ -202,7 +225,7 @@ io.on('connection', (socket) => {
       membros: new Map([[pid, socket.id]]), // playerId -> socket.id atual
       pendentes: new Map(),                 // socket.id -> timer da vaga reservada
       stop: jogo === 'stop' ? novoEstadoStop() : null,
-      estadoVelha: null,
+      estadoVelha: jogo === 'velha' ? novoEstadoVelha({ primeiraPartida: true }) : null,
     });
     socket.emit('sala-criada', {
       codigoSala,
@@ -311,12 +334,23 @@ io.on('connection', (socket) => {
   });
 
   // =========================================================
-  // EVENTOS DO JOGO DA VELHA (2 JOGADORES: ADMIN X CONVIDADO)
+  // EVENTOS DO JOGO DA VELHA (2 JOGADORES: ADMIN E CONVIDADO)
   // =========================================================
   socket.on('sincronizar-velha', ({ codigoSala }) => {
     const sala = salas.get(codigoSala);
     if (!sala || sala.jogo !== 'velha' || !sala.jogadores.includes(socket.id)) return;
+    if (!sala.estadoVelha) {
+      sala.estadoVelha = novoEstadoVelha({ primeiraPartida: true });
+    }
     socket.emit('estado-velha', sala.estadoVelha);
+  });
+
+  socket.on('nova-rodada-velha', ({ codigoSala }) => {
+    const sala = salas.get(codigoSala);
+    if (!sala || sala.jogo !== 'velha' || !sala.jogadores.includes(socket.id)) return;
+    const placarAtual = sala.estadoVelha?.placar ?? { admin: 0, convidado: 0, empates: 0 };
+    sala.estadoVelha = novoEstadoVelha({ placar: placarAtual, primeiraPartida: false });
+    io.to(codigoSala).emit('atualizar-jogo', sala.estadoVelha);
   });
 
   // =========================================================
