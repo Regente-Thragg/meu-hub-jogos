@@ -1,7 +1,17 @@
 import AdivinhaGame from './adivinha/AdivinhaGame';
 import StopGame from './stop/StopGame';
 import VelhaGame from './velha/VelhaGame';
-import { IconeOrigami, IconeStop, IconeVelha } from '../components/icones/IconesJogos';
+import DamaGame from './dama/DamaGame';
+import XadrezGame from './xadrez/XadrezGame';
+import ForcaGame from './forca/ForcaGame';
+import {
+  IconeOrigami,
+  IconeStop,
+  IconeVelha,
+  IconeDama,
+  IconeXadrez,
+  IconeForca,
+} from '../components/icones/IconesJogos';
 
 // =====================================================================
 // CATÁLOGO DE JOGOS
@@ -55,6 +65,48 @@ export const JOGOS = [
       borda: 'hover:border-indigo-500/60',
       botao: 'bg-indigo-600 hover:bg-indigo-500 text-white',
       chip: 'text-indigo-300',
+    },
+  },
+  {
+    id: 'dama',
+    nome: 'Jogo de Damas',
+    descricao: 'Capture peças na Regra Brasileira, promova Damas e vença o duelo em 2 jogadores.',
+    jogadores: '2 jogadores',
+    Icone: IconeDama,
+    Componente: DamaGame,
+    tema: {
+      faixa: 'from-rose-500/25 to-amber-500/5',
+      borda: 'hover:border-rose-500/60',
+      botao: 'bg-rose-600 hover:bg-rose-500 text-white',
+      chip: 'text-rose-300',
+    },
+  },
+  {
+    id: 'xadrez',
+    nome: 'Jogo de Xadrez',
+    descricao: 'Domine o tabuleiro na Regra Brasileira, proteja o seu Rei e vença por xeque-mate.',
+    jogadores: '2 jogadores',
+    Icone: IconeXadrez,
+    Componente: XadrezGame,
+    tema: {
+      faixa: 'from-cyan-500/25 to-teal-500/5',
+      borda: 'hover:border-cyan-500/60',
+      botao: 'bg-cyan-600 hover:bg-cyan-500 text-white',
+      chip: 'text-cyan-300',
+    },
+  },
+  {
+    id: 'forca',
+    nome: 'Jogo da Forca',
+    descricao: 'Descubra a palavra secreta letra por letra antes que o boneco seja completado.',
+    jogadores: '2 jogadores',
+    Icone: IconeForca,
+    Componente: ForcaGame,
+    tema: {
+      faixa: 'from-violet-500/25 to-purple-500/5',
+      borda: 'hover:border-violet-500/60',
+      botao: 'bg-violet-600 hover:bg-violet-500 text-white',
+      chip: 'text-violet-300',
     },
   },
 ];

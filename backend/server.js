@@ -17,7 +17,7 @@ const io = new Server(server, {
 const salas = new Map();
 
 // Limite máximo de jogadores por jogo (inclui o admin)
-const LIMITES = { adivinha: 2, stop: 4, velha: 2 };
+const LIMITES = { adivinha: 2, stop: 4, velha: 2, dama: 2, xadrez: 2, forca: 2 };
 
 // Tempo (ms) que a vaga de quem desconectou fica reservada antes de ser liberada
 const GRACE_MS = 60_000;
@@ -42,6 +42,134 @@ function novoEstadoVelha({ placar = { admin: 0, convidado: 0, empates: 0 }, prim
     linhaVencedora: [],
     empate: false,
     placar,
+  };
+}
+
+// --- CONFIGURAÇÕES DO JOGO DE DAMAS (REGRA BRASILEIRA) ---
+function criarTabuleiroDama(corTop, corBottom) {
+  const grade = Array.from({ length: 8 }, () => Array(8).fill(null));
+  for (let l = 0; l < 8; l++) {
+    for (let c = 0; c < 8; c++) {
+      if ((l + c) % 2 !== 1) continue;
+      if (l <= 2) {
+        grade[l][c] = { cor: corTop, dama: false, lado: 'top' };
+      } else if (l >= 5) {
+        grade[l][c] = { cor: corBottom, dama: false, lado: 'bottom' };
+      }
+    }
+  }
+  return grade;
+}
+
+function novoEstadoDama({ placar = { admin: 0, convidado: 0 }, primeiraPartida = true } = {}) {
+  if (primeiraPartida) {
+    return {
+      fase: 'ESCOLHA_COR',
+      corAdmin: 'preto',
+      corConvidado: 'branco',
+      turnoCor: 'preto',
+      grade: criarTabuleiroDama('branco', 'preto'),
+      vencedorPapel: null,
+      vencedorCor: null,
+      motivoFim: '',
+      placar,
+      ultimaAnimacao: null,
+    };
+  }
+
+  // A partir da 2ª partida: sorteia aleatoriamente qual cor cada um recebe e quem começa
+  const corAdmin = Math.random() < 0.5 ? 'preto' : 'branco';
+  const corConvidado = corAdmin === 'preto' ? 'branco' : 'preto';
+  const turnoCor = Math.random() < 0.5 ? 'preto' : 'branco';
+
+  return {
+    fase: 'JOGANDO',
+    corAdmin,
+    corConvidado,
+    turnoCor,
+    grade: criarTabuleiroDama(corConvidado, corAdmin),
+    vencedorPapel: null,
+    vencedorCor: null,
+    motivoFim: '',
+    placar,
+    ultimaAnimacao: null,
+  };
+}
+
+// --- CONFIGURAÇÕES DO JOGO DE XADREZ (REGRA BRASILEIRA) ---
+const ORDEM_RETA_XADREZ = ['torre', 'cavalo', 'bispo', 'dama', 'rei', 'bispo', 'cavalo', 'torre'];
+
+function criarTabuleiroXadrez(corTop, corBottom) {
+  const grade = Array.from({ length: 8 }, () => Array(8).fill(null));
+  for (let c = 0; c < 8; c++) {
+    grade[0][c] = { tipo: ORDEM_RETA_XADREZ[c], cor: corTop, lado: 'top', moveu: false };
+    grade[1][c] = { tipo: 'peao', cor: corTop, lado: 'top', moveu: false };
+
+    grade[6][c] = { tipo: 'peao', cor: corBottom, lado: 'bottom', moveu: false };
+    grade[7][c] = { tipo: ORDEM_RETA_XADREZ[c], cor: corBottom, lado: 'bottom', moveu: false };
+  }
+  return grade;
+}
+
+function novoEstadoXadrez({ placar = { admin: 0, convidado: 0, empates: 0 }, primeiraPartida = true } = {}) {
+  if (primeiraPartida) {
+    return {
+      fase: 'ESCOLHA_COR',
+      corAdmin: 'bege',
+      corConvidado: 'preto',
+      turnoCor: 'bege',
+      grade: criarTabuleiroXadrez('preto', 'bege'),
+      enPassantAlvo: null,
+      emXeque: false,
+      vencedorPapel: null,
+      vencedorCor: null,
+      motivoFim: '',
+      placar,
+      ultimaAnimacao: null,
+    };
+  }
+
+  // A partir da 2ª partida: sorteia aleatoriamente qual cor cada um recebe e quem começa
+  const corAdmin = Math.random() < 0.5 ? 'preto' : 'bege';
+  const corConvidado = corAdmin === 'preto' ? 'bege' : 'preto';
+  const turnoCor = Math.random() < 0.5 ? 'preto' : 'bege';
+
+  return {
+    fase: 'JOGANDO',
+    corAdmin,
+    corConvidado,
+    turnoCor,
+    grade: criarTabuleiroXadrez(corConvidado, corAdmin),
+    enPassantAlvo: null,
+    emXeque: false,
+    vencedorPapel: null,
+    vencedorCor: null,
+    motivoFim: '',
+    placar,
+    ultimaAnimacao: null,
+  };
+}
+
+// --- CONFIGURAÇÕES DO JOGO DA FORCA ---
+function novoEstadoForca({ placar = { admin: 0, convidado: 0 }, primeiraPartida = true } = {}) {
+  // Na 1ª partida o Admin começa digitando e lançando a palavra; nas seguintes, sorteia quem começa
+  const papelPalavra = primeiraPartida
+    ? 'admin'
+    : Math.random() < 0.5
+    ? 'admin'
+    : 'convidado';
+
+  return {
+    fase: 'ESCOLHENDO_PALAVRA',
+    papelPalavra,
+    palavraSecreta: '',
+    letrasCorretas: [],
+    letrasErradas: [],
+    letraPendente: null,
+    vencedorPapel: null,
+    motivoFim: '',
+    placar,
+    ultimaAnimacao: null,
   };
 }
 
@@ -226,6 +354,9 @@ io.on('connection', (socket) => {
       pendentes: new Map(),                 // socket.id -> timer da vaga reservada
       stop: jogo === 'stop' ? novoEstadoStop() : null,
       estadoVelha: jogo === 'velha' ? novoEstadoVelha({ primeiraPartida: true }) : null,
+      estadoDama: jogo === 'dama' ? novoEstadoDama({ primeiraPartida: true }) : null,
+      estadoXadrez: jogo === 'xadrez' ? novoEstadoXadrez({ primeiraPartida: true }) : null,
+      estadoForca: jogo === 'forca' ? novoEstadoForca({ primeiraPartida: true }) : null,
     });
     socket.emit('sala-criada', {
       codigoSala,
@@ -310,6 +441,18 @@ io.on('connection', (socket) => {
     if (sala.jogo === 'velha' && sala.estadoVelha) {
       socket.emit('estado-velha', sala.estadoVelha);
     }
+
+    if (sala.jogo === 'dama' && sala.estadoDama) {
+      socket.emit('estado-dama', sala.estadoDama);
+    }
+
+    if (sala.jogo === 'xadrez' && sala.estadoXadrez) {
+      socket.emit('estado-xadrez', sala.estadoXadrez);
+    }
+
+    if (sala.jogo === 'forca' && sala.estadoForca) {
+      socket.emit('estado-forca', sala.estadoForca);
+    }
   });
 
   socket.on('sair-sala', () => sairDaSala(socket));
@@ -318,6 +461,9 @@ io.on('connection', (socket) => {
     const sala = salas.get(codigoSala);
     if (sala) {
       if (sala.jogo === 'velha') sala.estadoVelha = dados;
+      if (sala.jogo === 'dama') sala.estadoDama = dados;
+      if (sala.jogo === 'xadrez') sala.estadoXadrez = dados;
+      if (sala.jogo === 'forca') sala.estadoForca = dados;
       io.to(codigoSala).emit('atualizar-jogo', dados);
     }
   });
@@ -331,6 +477,66 @@ io.on('connection', (socket) => {
         io.to(codigoSala).emit('mudar-lideranca', { novoLider: sala.liderAtual });
       }
     }
+  });
+
+  // =========================================================
+  // EVENTOS DO JOGO DA FORCA (2 JOGADORES: ADMIN E CONVIDADO)
+  // =========================================================
+  socket.on('sincronizar-forca', ({ codigoSala }) => {
+    const sala = salas.get(codigoSala);
+    if (!sala || sala.jogo !== 'forca' || !sala.jogadores.includes(socket.id)) return;
+    if (!sala.estadoForca) {
+      sala.estadoForca = novoEstadoForca({ primeiraPartida: true });
+    }
+    socket.emit('estado-forca', sala.estadoForca);
+  });
+
+  socket.on('nova-rodada-forca', ({ codigoSala }) => {
+    const sala = salas.get(codigoSala);
+    if (!sala || sala.jogo !== 'forca' || !sala.jogadores.includes(socket.id)) return;
+    const placarAtual = sala.estadoForca?.placar ?? { admin: 0, convidado: 0 };
+    sala.estadoForca = novoEstadoForca({ placar: placarAtual, primeiraPartida: false });
+    io.to(codigoSala).emit('atualizar-jogo', sala.estadoForca);
+  });
+
+  // =========================================================
+  // EVENTOS DO JOGO DE XADREZ (2 JOGADORES: REGRA BRASILEIRA)
+  // =========================================================
+  socket.on('sincronizar-xadrez', ({ codigoSala }) => {
+    const sala = salas.get(codigoSala);
+    if (!sala || sala.jogo !== 'xadrez' || !sala.jogadores.includes(socket.id)) return;
+    if (!sala.estadoXadrez) {
+      sala.estadoXadrez = novoEstadoXadrez({ primeiraPartida: true });
+    }
+    socket.emit('estado-xadrez', sala.estadoXadrez);
+  });
+
+  socket.on('nova-rodada-xadrez', ({ codigoSala }) => {
+    const sala = salas.get(codigoSala);
+    if (!sala || sala.jogo !== 'xadrez' || !sala.jogadores.includes(socket.id)) return;
+    const placarAtual = sala.estadoXadrez?.placar ?? { admin: 0, convidado: 0, empates: 0 };
+    sala.estadoXadrez = novoEstadoXadrez({ placar: placarAtual, primeiraPartida: false });
+    io.to(codigoSala).emit('atualizar-jogo', sala.estadoXadrez);
+  });
+
+  // =========================================================
+  // EVENTOS DO JOGO DE DAMAS (2 JOGADORES: REGRA BRASILEIRA)
+  // =========================================================
+  socket.on('sincronizar-dama', ({ codigoSala }) => {
+    const sala = salas.get(codigoSala);
+    if (!sala || sala.jogo !== 'dama' || !sala.jogadores.includes(socket.id)) return;
+    if (!sala.estadoDama) {
+      sala.estadoDama = novoEstadoDama({ primeiraPartida: true });
+    }
+    socket.emit('estado-dama', sala.estadoDama);
+  });
+
+  socket.on('nova-rodada-dama', ({ codigoSala }) => {
+    const sala = salas.get(codigoSala);
+    if (!sala || sala.jogo !== 'dama' || !sala.jogadores.includes(socket.id)) return;
+    const placarAtual = sala.estadoDama?.placar ?? { admin: 0, convidado: 0 };
+    sala.estadoDama = novoEstadoDama({ placar: placarAtual, primeiraPartida: false });
+    io.to(codigoSala).emit('atualizar-jogo', sala.estadoDama);
   });
 
   // =========================================================

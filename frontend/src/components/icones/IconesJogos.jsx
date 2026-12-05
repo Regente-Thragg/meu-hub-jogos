@@ -83,3 +83,104 @@ export function IconeVelha({ size = 64, className = '' }) {
     </svg>
   );
 }
+
+export function IconeDama({ size = 64, className = '' }) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 64 64" className={className} aria-hidden="true">
+      <defs>
+        <linearGradient id="ico-dama-peca-escura" x1="0" y1="0" x2="1" y2="1">
+          <stop offset="0" stopColor="#334155" />
+          <stop offset="1" stopColor="#0f172a" />
+        </linearGradient>
+        <linearGradient id="ico-dama-peca-clara" x1="0" y1="0" x2="1" y2="1">
+          <stop offset="0" stopColor="#f8fafc" />
+          <stop offset="1" stopColor="#cbd5e1" />
+        </linearGradient>
+      </defs>
+      {/* Peça clara atrás à esquerda */}
+      <circle cx="24" cy="38" r="16" fill="url(#ico-dama-peca-clara)" stroke="#94a3b8" strokeWidth="2.5" />
+      <circle cx="24" cy="38" r="10.5" fill="none" stroke="#cbd5e1" strokeWidth="1.5" />
+      {/* Peça escura na frente à direita */}
+      <circle cx="40" cy="27" r="16" fill="url(#ico-dama-peca-escura)" stroke="#fb7185" strokeWidth="2.5" />
+      <circle cx="40" cy="27" r="10.5" fill="none" stroke="#64748b" strokeWidth="1.5" />
+      {/* Coroa de Dama */}
+      <path
+        d="M33,31 L35,22 L40,26 L45,22 L47,31 Z"
+        fill="#fbbf24"
+        stroke="#fef08a"
+        strokeWidth="1.2"
+        strokeLinejoin="round"
+      />
+    </svg>
+  );
+}
+
+export function IconeXadrez({ size = 64, className = '' }) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 64 64" className={className} aria-hidden="true">
+      <defs>
+        <linearGradient id="ico-xadrez-peca" x1="0" y1="0" x2="1" y2="1">
+          <stop offset="0" stopColor="#f8fafc" />
+          <stop offset="1" stopColor="#cbd5e1" />
+        </linearGradient>
+        <linearGradient id="ico-xadrez-base" x1="0" y1="0" x2="1" y2="1">
+          <stop offset="0" stopColor="#22d3ee" />
+          <stop offset="1" stopColor="#0e7490" />
+        </linearGradient>
+      </defs>
+      {/* Silhueta do Cavalo de Xadrez */}
+      <path
+        d="M22,45 C22,36 27,31 29,26 C25,27 20,28 18,25 C16,22 21,16 27,13 L31,8 L34,12 C41,15 45,24 43,36 L42,45 Z"
+        fill="url(#ico-xadrez-peca)"
+        stroke="#22d3ee"
+        strokeWidth="2.2"
+        strokeLinejoin="round"
+      />
+      {/* Detalhe da crina */}
+      <path
+        d="M35,15 C39,19 41,26 39,36"
+        fill="none"
+        stroke="#94a3b8"
+        strokeWidth="1.8"
+        strokeLinecap="round"
+      />
+      {/* Olho */}
+      <circle cx="27" cy="18" r="1.8" fill="#0f172a" />
+      {/* Base da peça */}
+      <rect x="19" y="45" width="26" height="4" rx="2" fill="url(#ico-xadrez-base)" />
+      <rect x="15" y="50" width="34" height="6" rx="3" fill="#0f172a" stroke="#22d3ee" strokeWidth="2" />
+    </svg>
+  );
+}
+
+export function IconeForca({ size = 64, className = '' }) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 64 64" className={className} aria-hidden="true">
+      <defs>
+        <linearGradient id="ico-forca-haste" x1="0" y1="0" x2="1" y2="1">
+          <stop offset="0" stopColor="#a78bfa" />
+          <stop offset="1" stopColor="#7c3aed" />
+        </linearGradient>
+      </defs>
+      {/* Base e estrutura da forca */}
+      <path
+        d="M11,55 H39 M21,55 V10 H46 M21,19 L30,10"
+        fill="none"
+        stroke="url(#ico-forca-haste)"
+        strokeWidth="4"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+      {/* Corda */}
+      <line x1="46" y1="10" x2="46" y2="19" stroke="#fbbf24" strokeWidth="2.8" strokeLinecap="round" />
+      {/* Cabeça */}
+      <circle cx="46" cy="24.5" r="5.5" fill="#0f172a" stroke="#f8fafc" strokeWidth="2.5" />
+      {/* Tronco */}
+      <line x1="46" y1="30" x2="46" y2="43" stroke="#f8fafc" strokeWidth="2.8" strokeLinecap="round" />
+      {/* Braços */}
+      <path d="M39,36 L46,32.5 L53,36" fill="none" stroke="#f8fafc" strokeWidth="2.6" strokeLinecap="round" strokeLinejoin="round" />
+      {/* Pernas */}
+      <path d="M40.5,51 L46,43 L51.5,51" fill="none" stroke="#f8fafc" strokeWidth="2.6" strokeLinecap="round" strokeLinejoin="round" />
+    </svg>
+  );
+}
