@@ -386,3 +386,52 @@ export function IconeMemoria({ size = 64, className = '' }) {
     </svg>
   );
 }
+
+export function IconeMinhoca({ size = 64, className = '' }) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 64 64" className={className} aria-hidden="true">
+      {/* Corpo/Caminho da minhoca (estilo melancia: borda verde, meio claro, centro vermelho) */}
+      <path
+        d="M 13,49 Q 29,48 26,36 T 39,21"
+        fill="none"
+        stroke="#15803d"
+        strokeWidth="13"
+        strokeLinecap="round"
+      />
+      <path
+        d="M 13,49 Q 29,48 26,36 T 39,21"
+        fill="none"
+        stroke="#4ade80"
+        strokeWidth="9.5"
+        strokeLinecap="round"
+      />
+      <path
+        d="M 13,49 Q 29,48 26,36 T 39,21"
+        fill="none"
+        stroke="#ef4444"
+        strokeWidth="6.2"
+        strokeLinecap="round"
+      />
+
+      {/* Sementes ao longo do corpo */}
+      <circle cx="18" cy="47.5" r="1.1" fill="#0f172a" />
+      <circle cx="25.5" cy="40.5" r="1.1" fill="#0f172a" />
+      <circle cx="25.5" cy="31" r="1.1" fill="#0f172a" />
+      <circle cx="31.5" cy="24.5" r="1.1" fill="#0f172a" />
+
+      {/* Cabeça da minhoca */}
+      <circle cx="39" cy="21" r="7.5" fill="#15803d" />
+      <circle cx="39" cy="21" r="5.3" fill="#ef4444" />
+
+      {/* Olhos */}
+      <circle cx="37.5" cy="18.2" r="2" fill="#ffffff" />
+      <circle cx="38" cy="18" r="1" fill="#0f172a" />
+      <circle cx="41.5" cy="22" r="2" fill="#ffffff" />
+      <circle cx="42" cy="21.8" r="1" fill="#0f172a" />
+
+      {/* Frutinha brilhante à frente */}
+      <circle cx="51" cy="13.5" r="4.5" fill="#fbbf24" stroke="#fef08a" strokeWidth="1.2" />
+      <path d="M51,9 C52,6.5 54.5,6.5 55,8.5" fill="none" stroke="#34d399" strokeWidth="1.6" strokeLinecap="round" />
+    </svg>
+  );
+}

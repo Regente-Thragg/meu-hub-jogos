@@ -8,6 +8,7 @@ import DominoGame from './domino/DominoGame';
 import CacaPalavraGame from './caca-palavra/CacaPalavraGame';
 import CruzadinhaGame from './cruzadinha/CruzadinhaGame';
 import MemoriaGame from './memoria/MemoriaGame';
+import MinhocaGame from './minhoca/MinhocaGame';
 import {
   IconeOrigami,
   IconeStop,
@@ -19,6 +20,7 @@ import {
   IconeCacaPalavra,
   IconeCruzadinha,
   IconeMemoria,
+  IconeMinhoca,
 } from '../components/icones/IconesJogos';
 
 // =====================================================================
@@ -171,6 +173,20 @@ export const JOGOS = [
       borda: 'hover:border-lime-500/60',
       botao: 'bg-lime-600 hover:bg-lime-500 text-white',
       chip: 'text-lime-300',
+    },
+  },
+  {
+    id: 'minhoca',
+    nome: 'Jogo da Minhoca',
+    descricao: 'Escolha uma das 16 frutas, devore os oponentes na arena e seja o último sobrevivente.',
+    jogadores: '2 a 8 jogadores',
+    Icone: IconeMinhoca,
+    Componente: MinhocaGame,
+    tema: {
+      faixa: 'from-teal-500/25 to-emerald-500/5',
+      borda: 'hover:border-teal-500/60',
+      botao: 'bg-teal-600 hover:bg-teal-500 text-white',
+      chip: 'text-teal-300',
     },
   },
 ];

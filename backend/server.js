@@ -28,6 +28,7 @@ const LIMITES = {
   'caca-palavra': 30,
   cruzadinha: 30,
   memoria: 4,
+  minhoca: 8,
 };
 
 // Tempo (ms) que a vaga de quem desconectou fica reservada antes de ser liberada
@@ -332,6 +333,78 @@ function novoEstadoMemoria({ jogadores = [], placar = {}, numeroPartida = 1 } = 
   };
 }
 
+// --- CONFIGURAÇÕES DO JOGO DA MINHOCA (2 A 8 JOGADORES, 16 FRUTAS, 5 VIDAS) ---
+const FRUTAS_VALIDAS_MINHOCA = new Set([
+  'melancia',
+  'uva',
+  'morango',
+  'banana',
+  'laranja',
+  'abacaxi',
+  'kiwi',
+  'limao',
+  'mirtilo',
+  'maca_verde',
+  'pessego',
+  'pitaya',
+  'coco',
+  'cereja',
+  'manga',
+  'maracuja',
+]);
+
+function formatarTagMinhoca(indice) {
+  return `Player${String(indice).padStart(2, '0')}`;
+}
+
+function novoEstadoMinhoca({ jogadores = [], placar = {} } = {}) {
+  const jogadoresMinhoca = jogadores.map((j, idx) => ({
+    id: j.id,
+    tag: formatarTagMinhoca(idx),
+    frutaId: null,
+    vidas: 5,
+    pontos: 0,
+    abates: 0,
+    ativoNaPartida: true,
+    eliminadoOrdem: null,
+    trilha: [],
+    angulo: 0,
+  }));
+
+  return {
+    fase: 'ESCOLHENDO_FRUTA',
+    jogadores: jogadoresMinhoca,
+    orbes: [],
+    vencedorInfo: null,
+    contadorEliminados: 0,
+    placar,
+  };
+}
+
+function verificarFimDeRodadaMinhoca(sala) {
+  const st = sala.estadoMinhoca;
+  if (!st || st.fase !== 'JOGANDO') return;
+
+  const vivos = st.jogadores.filter((j) => j.ativoNaPartida && (j.vidas ?? 0) > 0);
+  if (vivos.length <= 1) {
+    st.fase = 'FINALIZADO';
+    const campeao =
+      vivos[0] ||
+      [...st.jogadores].sort((a, b) => (b.eliminadoOrdem ?? 0) - (a.eliminadoOrdem ?? 0))[0] ||
+      null;
+
+    if (campeao) {
+      st.vencedorInfo = {
+        id: campeao.id,
+        tag: campeao.tag,
+        frutaId: campeao.frutaId,
+        abates: campeao.abates || 0,
+      };
+      st.placar[campeao.tag] = (st.placar[campeao.tag] || 0) + 1;
+    }
+  }
+}
+
 function sincronizarListaJogadoresNosJogos(codigo, sala) {
   const listaJogadores = montarJogadoresSala(sala);
 
@@ -377,6 +450,68 @@ function sincronizarListaJogadoresNosJogos(codigo, sala) {
       }
     });
     io.to(codigo).emit('estado-memoria', st);
+  }
+
+  if (sala.jogo === 'minhoca' && sala.estadoMinhoca) {
+    const st = sala.estadoMinhoca;
+
+    if (st.fase === 'ESCOLHENDO_FRUTA') {
+      const anterioresPorId = new Map(st.jogadores.map((j) => [j.id, j]));
+      st.jogadores = listaJogadores.map((j, idx) => {
+        const ant = anterioresPorId.get(j.id);
+        return {
+          id: j.id,
+          tag: formatarTagMinhoca(idx),
+          frutaId: ant?.frutaId || null,
+          vidas: 5,
+          pontos: 0,
+          abates: 0,
+          ativoNaPartida: true,
+          eliminadoOrdem: null,
+          trilha: [],
+          angulo: 0,
+        };
+      });
+    } else if (st.fase === 'JOGANDO') {
+      const idsNaSala = new Set(listaJogadores.map((j) => j.id));
+
+      // Quem saiu da sala no meio da partida vira eliminado/espectador
+      st.jogadores.forEach((j) => {
+        if (!idsNaSala.has(j.id) && j.ativoNaPartida) {
+          j.ativoNaPartida = false;
+          j.vidas = 0;
+          j.trilha = [];
+          if (j.eliminadoOrdem === null) {
+            st.contadorEliminados = (st.contadorEliminados || 0) + 1;
+            j.eliminadoOrdem = st.contadorEliminados;
+          }
+        }
+      });
+
+      // Quem entrar ou retornar no meio da rodada fica como espectador até o fim
+      const existentesIds = new Set(st.jogadores.map((j) => j.id));
+      listaJogadores.forEach((j) => {
+        if (!existentesIds.has(j.id)) {
+          const proximoIndice = st.jogadores.length;
+          st.jogadores.push({
+            id: j.id,
+            tag: formatarTagMinhoca(proximoIndice),
+            frutaId: 'melancia',
+            vidas: 0,
+            pontos: 0,
+            abates: 0,
+            ativoNaPartida: false,
+            eliminadoOrdem: 0,
+            trilha: [],
+            angulo: 0,
+          });
+        }
+      });
+
+      verificarFimDeRodadaMinhoca(sala);
+    }
+
+    io.to(codigo).emit('estado-minhoca', st);
   }
 }
 
@@ -463,7 +598,7 @@ function trocarSocket(codigo, sala, antigo, novo, pid) {
   if (sala.liderAtual === antigo) sala.liderAtual = novo;
   if (sala.stop && sala.stop.prontos.delete(antigo)) sala.stop.prontos.add(novo);
 
-  // Transfere progresso/mãos nos novos jogos caso o socket mude após reconexão
+  // Transfere progresso/mãos nos jogos caso o socket mude após reconexão
   if (sala.estadoDomino?.maos?.[antigo]) {
     sala.estadoDomino.maos[novo] = sala.estadoDomino.maos[antigo];
     delete sala.estadoDomino.maos[antigo];
@@ -487,6 +622,11 @@ function trocarSocket(codigo, sala, antigo, novo, pid) {
   if (sala.estadoMemoria?.paresPorJogador?.[antigo]) {
     sala.estadoMemoria.paresPorJogador[novo] = sala.estadoMemoria.paresPorJogador[antigo];
     delete sala.estadoMemoria.paresPorJogador[antigo];
+  }
+  if (sala.estadoMinhoca?.jogadores) {
+    sala.estadoMinhoca.jogadores = sala.estadoMinhoca.jogadores.map((j) =>
+      j.id === antigo ? { ...j, id: novo } : j
+    );
   }
 
   limparPendente(sala, antigo);
@@ -594,6 +734,8 @@ io.on('connection', (socket) => {
         jogo === 'cruzadinha' ? novoEstadoCruzadinha({ jogadores: jogadoresIniciais }) : null,
       estadoMemoria:
         jogo === 'memoria' ? novoEstadoMemoria({ jogadores: jogadoresIniciais }) : null,
+      estadoMinhoca:
+        jogo === 'minhoca' ? novoEstadoMinhoca({ jogadores: jogadoresIniciais }) : null,
     });
     socket.emit('sala-criada', {
       codigoSala,
@@ -704,6 +846,10 @@ io.on('connection', (socket) => {
     if (sala.jogo === 'memoria' && sala.estadoMemoria) {
       socket.emit('estado-memoria', sala.estadoMemoria);
     }
+
+    if (sala.jogo === 'minhoca' && sala.estadoMinhoca) {
+      socket.emit('estado-minhoca', sala.estadoMinhoca);
+    }
   });
 
   socket.on('sair-sala', () => sairDaSala(socket));
@@ -719,6 +865,7 @@ io.on('connection', (socket) => {
       if (sala.jogo === 'caca-palavra') sala.estadoCacaPalavra = dados;
       if (sala.jogo === 'cruzadinha') sala.estadoCruzadinha = dados;
       if (sala.jogo === 'memoria') sala.estadoMemoria = dados;
+      if (sala.jogo === 'minhoca') sala.estadoMinhoca = dados;
       io.to(codigoSala).emit('atualizar-jogo', dados);
     }
   });
@@ -732,6 +879,186 @@ io.on('connection', (socket) => {
         io.to(codigoSala).emit('mudar-lideranca', { novoLider: sala.liderAtual });
       }
     }
+  });
+
+  // =========================================================
+  // EVENTOS DO JOGO DA MINHOCA (2 A 8 JOGADORES, 16 FRUTAS)
+  // =========================================================
+  socket.on('sincronizar-minhoca', ({ codigoSala }) => {
+    const sala = salas.get(codigoSala);
+    if (!sala || sala.jogo !== 'minhoca' || !sala.jogadores.includes(socket.id)) return;
+    if (!sala.estadoMinhoca) {
+      sala.estadoMinhoca = novoEstadoMinhoca({ jogadores: montarJogadoresSala(sala) });
+    }
+    socket.emit('estado-minhoca', sala.estadoMinhoca);
+  });
+
+  socket.on('escolher-fruta-minhoca', ({ codigoSala, frutaId }) => {
+    const sala = salas.get(codigoSala);
+    if (!sala || sala.jogo !== 'minhoca' || !sala.jogadores.includes(socket.id)) return;
+    const st = sala.estadoMinhoca;
+    if (!st || st.fase !== 'ESCOLHENDO_FRUTA') return;
+    if (!FRUTAS_VALIDAS_MINHOCA.has(frutaId)) return;
+
+    const jaEscolhida = st.jogadores.some(
+      (j) => j.id !== socket.id && j.frutaId === frutaId
+    );
+    if (jaEscolhida) {
+      socket.emit('erro', { mensagem: 'Essa fruta já foi escolhida por outro jogador!' });
+      return;
+    }
+
+    const jogador = st.jogadores.find((j) => j.id === socket.id);
+    if (!jogador) return;
+    jogador.frutaId = frutaId;
+
+    io.to(codigoSala).emit('atualizar-jogo', st);
+  });
+
+  socket.on('iniciar-minhoca', ({ codigoSala, orbes }) => {
+    const sala = salas.get(codigoSala);
+    if (!sala || sala.jogo !== 'minhoca' || sala.host !== socket.id) return;
+    const st = sala.estadoMinhoca;
+    if (!st || st.fase !== 'ESCOLHENDO_FRUTA') return;
+
+    if (st.jogadores.length < 2) {
+      socket.emit('erro', { mensagem: 'São necessários pelo menos 2 jogadores para iniciar.' });
+      return;
+    }
+    if (!st.jogadores.every((j) => Boolean(j.frutaId))) {
+      socket.emit('erro', { mensagem: 'Aguarde todos os jogadores escolherem uma fruta.' });
+      return;
+    }
+
+    st.fase = 'JOGANDO';
+    st.orbes = Array.isArray(orbes) ? orbes : [];
+    st.vencedorInfo = null;
+    st.contadorEliminados = 0;
+
+    st.jogadores = st.jogadores.map((j, idx) => ({
+      ...j,
+      tag: formatarTagMinhoca(idx),
+      vidas: 5,
+      pontos: 0,
+      abates: 0,
+      ativoNaPartida: true,
+      ausente: false,
+      eliminadoOrdem: null,
+      trilha: [],
+      angulo: 0,
+    }));
+
+    io.to(codigoSala).emit('atualizar-jogo', st);
+  });
+
+  socket.on('minhoca-movimento', ({ codigoSala, angulo, pontos, trilha, invulneravelAte, turbo }) => {
+    const sala = salas.get(codigoSala);
+    if (!sala || sala.jogo !== 'minhoca' || !sala.jogadores.includes(socket.id)) return;
+    const st = sala.estadoMinhoca;
+    if (!st || st.fase !== 'JOGANDO') return;
+
+    const jogador = st.jogadores.find((j) => j.id === socket.id);
+    if (!jogador || !jogador.ativoNaPartida || jogador.vidas <= 0) return;
+
+    if (typeof angulo === 'number') jogador.angulo = angulo;
+    if (typeof pontos === 'number') jogador.pontos = pontos;
+    if (Array.isArray(trilha)) jogador.trilha = trilha;
+
+    socket.to(codigoSala).emit('minhoca-movimento', {
+      id: socket.id,
+      angulo,
+      pontos,
+      trilha,
+      invulneravelAte,
+      turbo,
+    });
+  });
+
+  // Aba oculta: o navegador pausa o jogo daquele jogador, então a minhoca dele vira "fantasma"
+  socket.on('minhoca-ausencia', ({ codigoSala, ausente }) => {
+    const sala = salas.get(codigoSala);
+    if (!sala || sala.jogo !== 'minhoca' || !sala.jogadores.includes(socket.id)) return;
+    const st = sala.estadoMinhoca;
+    if (!st || st.fase !== 'JOGANDO') return;
+    const jogador = st.jogadores.find((j) => j.id === socket.id);
+    if (!jogador) return;
+    jogador.ausente = Boolean(ausente);
+    socket.to(codigoSala).emit('minhoca-ausencia', { id: socket.id, ausente: jogador.ausente });
+  });
+
+  socket.on('minhoca-comeu-orbe', ({ codigoSala, orbeRemovidoId, novoOrbe, pontosAtuais }) => {
+    const sala = salas.get(codigoSala);
+    if (!sala || sala.jogo !== 'minhoca' || !sala.jogadores.includes(socket.id)) return;
+    const st = sala.estadoMinhoca;
+    if (!st || st.fase !== 'JOGANDO') return;
+
+    const jogador = st.jogadores.find((j) => j.id === socket.id);
+    if (jogador && typeof pontosAtuais === 'number') {
+      jogador.pontos = pontosAtuais;
+    }
+
+    if (orbeRemovidoId) {
+      st.orbes = st.orbes.filter((o) => o.id !== orbeRemovidoId);
+      if (novoOrbe) st.orbes.push(novoOrbe);
+      socket.to(codigoSala).emit('minhoca-orbe-atualizado', { orbeRemovidoId, novoOrbe });
+    }
+  });
+
+  socket.on('minhoca-perdeu-vida', ({ codigoSala, predadorId, predadorTag, x, y }) => {
+    const sala = salas.get(codigoSala);
+    if (!sala || sala.jogo !== 'minhoca' || !sala.jogadores.includes(socket.id)) return;
+    const st = sala.estadoMinhoca;
+    if (!st || st.fase !== 'JOGANDO') return;
+
+    const vitima = st.jogadores.find((j) => j.id === socket.id);
+    if (!vitima || !vitima.ativoNaPartida || vitima.vidas <= 0) return;
+
+    const pontosVitima = Math.max(0, Math.floor(vitima.pontos || 0));
+    vitima.vidas = Math.max(0, (vitima.vidas ?? 5) - 1);
+    vitima.pontos = 0;
+    vitima.trilha = [];
+
+    let predador = null;
+    if (predadorId && predadorId !== socket.id) {
+      predador = st.jogadores.find((j) => j.id === predadorId) || null;
+      if (predador) {
+        predador.abates = (predador.abates || 0) + 1;
+      }
+    }
+
+    io.to(codigoSala).emit('minhoca-evento-combate', {
+      vitimaId: vitima.id,
+      vitimaTag: vitima.tag,
+      vitimaFrutaId: vitima.frutaId,
+      predadorId: predador?.id || null,
+      predadorTag: predador?.tag || predadorTag || null,
+      x,
+      y,
+      vidasRestantes: vitima.vidas,
+      pontosVitima,
+    });
+
+    if (vitima.vidas <= 0) {
+      vitima.ativoNaPartida = false;
+      st.contadorEliminados = (st.contadorEliminados || 0) + 1;
+      vitima.eliminadoOrdem = st.contadorEliminados;
+      verificarFimDeRodadaMinhoca(sala);
+    }
+
+    io.to(codigoSala).emit('atualizar-jogo', st);
+  });
+
+  socket.on('nova-rodada-minhoca', ({ codigoSala }) => {
+    const sala = salas.get(codigoSala);
+    if (!sala || sala.jogo !== 'minhoca' || sala.host !== socket.id) return;
+    const placarAtual = sala.estadoMinhoca?.placar || {};
+
+    sala.estadoMinhoca = novoEstadoMinhoca({
+      jogadores: montarJogadoresSala(sala),
+      placar: placarAtual,
+    });
+
+    io.to(codigoSala).emit('atualizar-jogo', sala.estadoMinhoca);
   });
 
   // =========================================================
