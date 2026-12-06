@@ -184,3 +184,205 @@ export function IconeForca({ size = 64, className = '' }) {
     </svg>
   );
 }
+
+export function IconeDomino({ size = 64, className = '' }) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 64 64" className={className} aria-hidden="true">
+      <defs>
+        <linearGradient id="ico-domino-peca" x1="0" y1="0" x2="1" y2="1">
+          <stop offset="0" stopColor="#fffbeb" />
+          <stop offset="1" stopColor="#fde68a" />
+        </linearGradient>
+      </defs>
+      <g transform="rotate(-14 32 32)">
+        {/* Corpo da peça de dominó */}
+        <rect
+          x="18"
+          y="7"
+          width="28"
+          height="50"
+          rx="5"
+          fill="url(#ico-domino-peca)"
+          stroke="#f97316"
+          strokeWidth="2.6"
+        />
+        {/* Divisória central */}
+        <line
+          x1="21"
+          y1="32"
+          x2="43"
+          y2="32"
+          stroke="#94a3b8"
+          strokeWidth="2"
+          strokeLinecap="round"
+        />
+        {/* Metade superior (3 pontos) */}
+        <circle cx="25" cy="14" r="2.3" fill="#0f172a" />
+        <circle cx="32" cy="19.5" r="2.3" fill="#0f172a" />
+        <circle cx="39" cy="25" r="2.3" fill="#0f172a" />
+        {/* Metade inferior (5 pontos) */}
+        <circle cx="25" cy="39" r="2.3" fill="#0f172a" />
+        <circle cx="39" cy="39" r="2.3" fill="#0f172a" />
+        <circle cx="32" cy="44.5" r="2.3" fill="#0f172a" />
+        <circle cx="25" cy="50" r="2.3" fill="#0f172a" />
+        <circle cx="39" cy="50" r="2.3" fill="#0f172a" />
+      </g>
+    </svg>
+  );
+}
+
+export function IconeCacaPalavra({ size = 64, className = '' }) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 64 64" className={className} aria-hidden="true">
+      {/* Grade de letras */}
+      <rect
+        x="7"
+        y="7"
+        width="43"
+        height="43"
+        rx="7"
+        fill="#0f172a"
+        stroke="#38bdf8"
+        strokeWidth="2.4"
+      />
+      {/* Destaque de palavra encontrada na primeira linha */}
+      <rect
+        x="11"
+        y="12"
+        width="35"
+        height="10"
+        rx="5"
+        fill="rgba(56, 189, 248, 0.32)"
+        stroke="#38bdf8"
+        strokeWidth="1.4"
+      />
+      {/* Letras da grade */}
+      <g
+        fontFamily="monospace"
+        fontWeight="800"
+        fontSize="9.5"
+        textAnchor="middle"
+        fill="#e2e8f0"
+      >
+        <text x="17" y="20" fill="#7dd3fc">S</text>
+        <text x="28.5" y="20" fill="#7dd3fc">O</text>
+        <text x="40" y="20" fill="#7dd3fc">L</text>
+
+        <text x="17" y="32">M</text>
+        <text x="28.5" y="32">A</text>
+        <text x="40" y="32">R</text>
+
+        <text x="17" y="44">P</text>
+        <text x="28.5" y="44">A</text>
+      </g>
+      {/* Lupa no canto inferior direito */}
+      <circle
+        cx="45"
+        cy="45"
+        r="9.5"
+        fill="#0f172a"
+        stroke="#fbbf24"
+        strokeWidth="2.8"
+      />
+      <line
+        x1="52"
+        y1="52"
+        x2="58"
+        y2="58"
+        stroke="#fbbf24"
+        strokeWidth="3.5"
+        strokeLinecap="round"
+      />
+    </svg>
+  );
+}
+
+export function IconeCruzadinha({ size = 64, className = '' }) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 64 64" className={className} aria-hidden="true">
+      {/* Coluna vertical */}
+      <rect x="20" y="8" width="12" height="12" rx="2.5" fill="#1e293b" stroke="#e879f9" strokeWidth="2" />
+      <rect x="20" y="32" width="12" height="12" rx="2.5" fill="#1e293b" stroke="#e879f9" strokeWidth="2" />
+      <rect x="20" y="44" width="12" height="12" rx="2.5" fill="#1e293b" stroke="#e879f9" strokeWidth="2" />
+
+      {/* Linha horizontal */}
+      <rect x="8" y="20" width="12" height="12" rx="2.5" fill="#1e293b" stroke="#f472b6" strokeWidth="2" />
+      <rect x="32" y="20" width="12" height="12" rx="2.5" fill="#1e293b" stroke="#f472b6" strokeWidth="2" />
+      <rect x="44" y="20" width="12" height="12" rx="2.5" fill="#1e293b" stroke="#f472b6" strokeWidth="2" />
+
+      {/* Casa de cruzamento destacada */}
+      <rect
+        x="20"
+        y="20"
+        width="12"
+        height="12"
+        rx="2.5"
+        fill="rgba(232, 121, 249, 0.35)"
+        stroke="#fbbf24"
+        strokeWidth="2.2"
+      />
+
+      <g fontFamily="monospace" fontWeight="800" fontSize="8.5" textAnchor="middle" fill="#f8fafc">
+        <text x="26" y="17">A</text>
+        <text x="14" y="29">C</text>
+        <text x="26" y="29" fill="#fde047">R</text>
+        <text x="38" y="29">U</text>
+        <text x="50" y="29">Z</text>
+        <text x="26" y="41">T</text>
+        <text x="26" y="53">E</text>
+      </g>
+    </svg>
+  );
+}
+
+export function IconeMemoria({ size = 64, className = '' }) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 64 64" className={className} aria-hidden="true">
+      {/* Carta de trás (virada) */}
+      <g transform="rotate(-10 24 32)">
+        <rect
+          x="10"
+          y="12"
+          width="26"
+          height="36"
+          rx="5"
+          fill="#1e293b"
+          stroke="#a3e635"
+          strokeWidth="2.4"
+        />
+        <text
+          x="23"
+          y="35"
+          textAnchor="middle"
+          fontSize="16"
+          fontWeight="800"
+          fill="#a3e635"
+          fontFamily="system-ui, sans-serif"
+        >
+          ?
+        </text>
+      </g>
+
+      {/* Carta da frente (revelada com estrela) */}
+      <g transform="rotate(8 40 34)">
+        <rect
+          x="27"
+          y="15"
+          width="26"
+          height="36"
+          rx="5"
+          fill="#0f172a"
+          stroke="#34d399"
+          strokeWidth="2.4"
+        />
+        <path
+          d="M40,23 L42.4,28.2 L48,29 L43.9,32.9 L44.9,38.5 L40,35.8 L35.1,38.5 L36.1,32.9 L32,29 L37.6,28.2 Z"
+          fill="#fbbf24"
+          stroke="#fef08a"
+          strokeWidth="1.2"
+          strokeLinejoin="round"
+        />
+      </g>
+    </svg>
+  );
+}

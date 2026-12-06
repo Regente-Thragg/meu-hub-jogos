@@ -17,16 +17,42 @@ const io = new Server(server, {
 const salas = new Map();
 
 // Limite máximo de jogadores por jogo (inclui o admin)
-const LIMITES = { adivinha: 2, stop: 4, velha: 2, dama: 2, xadrez: 2, forca: 2 };
+const LIMITES = {
+  adivinha: 2,
+  stop: 4,
+  velha: 2,
+  dama: 2,
+  xadrez: 2,
+  forca: 2,
+  domino: 4,
+  'caca-palavra': 30,
+  cruzadinha: 30,
+  memoria: 4,
+};
 
 // Tempo (ms) que a vaga de quem desconectou fica reservada antes de ser liberada
 const GRACE_MS = 60_000;
+
+function montarJogadoresSala(sala) {
+  return sala.jogadores.map((id, i) => ({
+    id,
+    nome: i === 0 ? 'Admin' : `Jogador ${i + 1}`,
+  }));
+}
+
+function embaralharLista(lista) {
+  const copia = [...lista];
+  for (let i = copia.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [copia[i], copia[j]] = [copia[j], copia[i]];
+  }
+  return copia;
+}
 
 // --- CONFIGURAÇÕES DO JOGO DA VELHA ---
 function novoEstadoVelha({ placar = { admin: 0, convidado: 0, empates: 0 }, primeiraPartida = false } = {}) {
   const simboloAdmin = Math.random() < 0.5 ? 'X' : 'O';
   const simboloConvidado = simboloAdmin === 'X' ? 'O' : 'X';
-  // Na 1ª partida o Admin sempre começa (com a letra sorteada); nas seguintes, sorteia quem começa
   const turnoSimbolo = primeiraPartida
     ? simboloAdmin
     : Math.random() < 0.5
@@ -77,7 +103,6 @@ function novoEstadoDama({ placar = { admin: 0, convidado: 0 }, primeiraPartida =
     };
   }
 
-  // A partir da 2ª partida: sorteia aleatoriamente qual cor cada um recebe e quem começa
   const corAdmin = Math.random() < 0.5 ? 'preto' : 'branco';
   const corConvidado = corAdmin === 'preto' ? 'branco' : 'preto';
   const turnoCor = Math.random() < 0.5 ? 'preto' : 'branco';
@@ -129,7 +154,6 @@ function novoEstadoXadrez({ placar = { admin: 0, convidado: 0, empates: 0 }, pri
     };
   }
 
-  // A partir da 2ª partida: sorteia aleatoriamente qual cor cada um recebe e quem começa
   const corAdmin = Math.random() < 0.5 ? 'preto' : 'bege';
   const corConvidado = corAdmin === 'preto' ? 'bege' : 'preto';
   const turnoCor = Math.random() < 0.5 ? 'preto' : 'bege';
@@ -152,7 +176,6 @@ function novoEstadoXadrez({ placar = { admin: 0, convidado: 0, empates: 0 }, pri
 
 // --- CONFIGURAÇÕES DO JOGO DA FORCA ---
 function novoEstadoForca({ placar = { admin: 0, convidado: 0 }, primeiraPartida = true } = {}) {
-  // Na 1ª partida o Admin começa digitando e lançando a palavra; nas seguintes, sorteia quem começa
   const papelPalavra = primeiraPartida
     ? 'admin'
     : Math.random() < 0.5
@@ -173,6 +196,190 @@ function novoEstadoForca({ placar = { admin: 0, convidado: 0 }, primeiraPartida 
   };
 }
 
+// --- CONFIGURAÇÕES DO JOGO DE DOMINÓ (TRADICIONAL / MODO RECREATIVO) ---
+function criarBaralhoDomino28() {
+  const pecas = [];
+  for (let a = 0; a <= 6; a++) {
+    for (let b = a; b <= 6; b++) {
+      pecas.push({ id: `${a}-${b}`, a, b, exposta: false });
+    }
+  }
+  return embaralharLista(pecas);
+}
+
+function novoEstadoDomino({ jogadores = [], placar = {}, numeroPartida = 1, iniciarDireto = false } = {}) {
+  if (!iniciarDireto || jogadores.length < 2) {
+    return {
+      fase: 'AGUARDANDO_INICIO',
+      jogadores,
+      numeroPartida,
+      maos: {},
+      monte: [],
+      mesa: [],
+      pontaEsquerda: null,
+      pontaDireita: null,
+      turnoIndex: 0,
+      jogadaSuspeita: null,
+      vencedorInfo: null,
+      motivoFim: '',
+      placar,
+      ultimaAnimacao: null,
+    };
+  }
+
+  const baralho = criarBaralhoDomino28();
+  const maos = {};
+  jogadores.forEach((j, idx) => {
+    maos[j.id] = baralho.slice(idx * 7, (idx + 1) * 7);
+  });
+  const monte = baralho.slice(jogadores.length * 7);
+  const turnoIndex =
+    numeroPartida === 1 ? 0 : Math.floor(Math.random() * jogadores.length);
+
+  return {
+    fase: 'JOGANDO',
+    jogadores,
+    numeroPartida,
+    maos,
+    monte,
+    mesa: [],
+    pontaEsquerda: null,
+    pontaDireita: null,
+    turnoIndex,
+    jogadaSuspeita: null,
+    vencedorInfo: null,
+    motivoFim: '',
+    placar,
+    ultimaAnimacao: null,
+  };
+}
+
+// --- CONFIGURAÇÕES DO CAÇA-PALAVRAS (2 A 30 JOGADORES) ---
+function novoEstadoCacaPalavra({ jogadores = [], placar = {} } = {}) {
+  const progressoJogadores = {};
+  jogadores.forEach((j) => {
+    progressoJogadores[j.id] = {
+      nome: j.nome,
+      encontradas: [],
+      concluiuEmMs: null,
+    };
+  });
+
+  return {
+    fase: 'CONFIGURANDO_PALAVRAS',
+    jogadores,
+    palavrasAlvo: [],
+    grade: [],
+    posicoesPalavras: [],
+    inicioRodadaTs: null,
+    progressoJogadores,
+    classificacao: [],
+    vencedorInfo: null,
+    placar,
+  };
+}
+
+// --- CONFIGURAÇÕES DA CRUZADINHA (2 A 30 JOGADORES) ---
+function novoEstadoCruzadinha({ jogadores = [], placar = {} } = {}) {
+  const progressoJogadores = {};
+  jogadores.forEach((j) => {
+    progressoJogadores[j.id] = {
+      nome: j.nome,
+      resolvidas: [],
+      concluiuEmMs: null,
+    };
+  });
+
+  return {
+    fase: 'CONFIGURANDO_CRUZADINHA',
+    jogadores,
+    grade: [],
+    palavrasCruzadas: [],
+    inicioRodadaTs: null,
+    progressoJogadores,
+    classificacao: [],
+    vencedorInfo: null,
+    placar,
+  };
+}
+
+// --- CONFIGURAÇÕES DO JOGO DA MEMÓRIA (2 A 4 JOGADORES) ---
+function novoEstadoMemoria({ jogadores = [], placar = {}, numeroPartida = 1 } = {}) {
+  const paresPorJogador = {};
+  jogadores.forEach((j) => {
+    paresPorJogador[j.id] = {
+      nome: j.nome,
+      pares: 0,
+      ultimaConquistaTs: 0,
+    };
+  });
+
+  const turnoInicial =
+    jogadores.length > 0 ? (numeroPartida - 1) % jogadores.length : 0;
+
+  return {
+    fase: 'CONFIGURANDO_CARTAS',
+    jogadores,
+    numeroPartida,
+    cartas: [],
+    cartasViradasIds: [],
+    bloqueadoVirada: false,
+    turnoIndex: turnoInicial,
+    paresPorJogador,
+    vencedorInfo: null,
+    placar,
+    ultimaAnimacao: null,
+  };
+}
+
+function sincronizarListaJogadoresNosJogos(codigo, sala) {
+  const listaJogadores = montarJogadoresSala(sala);
+
+  if (sala.jogo === 'domino' && sala.estadoDomino) {
+    sala.estadoDomino.jogadores = listaJogadores;
+    io.to(codigo).emit('estado-domino', sala.estadoDomino);
+  }
+
+  if (sala.jogo === 'caca-palavra' && sala.estadoCacaPalavra) {
+    const st = sala.estadoCacaPalavra;
+    st.jogadores = listaJogadores;
+    listaJogadores.forEach((j) => {
+      if (!st.progressoJogadores[j.id]) {
+        st.progressoJogadores[j.id] = { nome: j.nome, encontradas: [], concluiuEmMs: null };
+      } else {
+        st.progressoJogadores[j.id].nome = j.nome;
+      }
+    });
+    io.to(codigo).emit('estado-caca-palavra', st);
+  }
+
+  if (sala.jogo === 'cruzadinha' && sala.estadoCruzadinha) {
+    const st = sala.estadoCruzadinha;
+    st.jogadores = listaJogadores;
+    listaJogadores.forEach((j) => {
+      if (!st.progressoJogadores[j.id]) {
+        st.progressoJogadores[j.id] = { nome: j.nome, resolvidas: [], concluiuEmMs: null };
+      } else {
+        st.progressoJogadores[j.id].nome = j.nome;
+      }
+    });
+    io.to(codigo).emit('estado-cruzadinha', st);
+  }
+
+  if (sala.jogo === 'memoria' && sala.estadoMemoria) {
+    const st = sala.estadoMemoria;
+    st.jogadores = listaJogadores;
+    listaJogadores.forEach((j) => {
+      if (!st.paresPorJogador[j.id]) {
+        st.paresPorJogador[j.id] = { nome: j.nome, pares: 0, ultimaConquistaTs: 0 };
+      } else {
+        st.paresPorJogador[j.id].nome = j.nome;
+      }
+    });
+    io.to(codigo).emit('estado-memoria', st);
+  }
+}
+
 // --- CONFIGURAÇÕES DO STOP ---
 const MINIMO_STOP = 2;
 const ALFABETO = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ';
@@ -185,9 +392,9 @@ const CATEGORIAS_PADRAO_STOP = ['nome', 'cep', 'animal', 'objeto', 'filme', 'cor
 function novoEstadoStop() {
   return {
     categorias: [...CATEGORIAS_PADRAO_STOP],
-    configurada: false,     // true quando o admin confirma as categorias
-    emRodada: false,        // true enquanto uma rodada está acontecendo
-    prontos: new Set(),     // quem já apertou "Sortear Letra e Iniciar"
+    configurada: false,
+    emRodada: false,
+    prontos: new Set(),
   };
 }
 
@@ -196,7 +403,7 @@ function montarLobbyStop(sala) {
     id,
     nome: i === 0 ? 'Admin' : `Jogador ${i + 1}`,
     pronto: sala.stop.prontos.has(id),
-    offline: sala.pendentes.has(id), // desconectado, com a vaga reservada
+    offline: sala.pendentes.has(id),
   }));
 }
 
@@ -213,7 +420,6 @@ function estadoStop(sala) {
   };
 }
 
-// Inicia a rodada se (e somente se) todos os jogadores da sala estiverem prontos
 function tentarIniciarStop(codigo, sala) {
   const st = sala.stop;
   if (!st || !st.configurada || st.emRodada) return;
@@ -240,8 +446,6 @@ function categoriasStopValidas(categorias) {
 
 // ---------------------------------------------------------------------
 // IDENTIDADE E RECONEXÃO
-// Cada navegador/aba manda um playerId estável. O socket.id muda a cada
-// reconexão, então a sala guarda o vínculo playerId -> socket.id atual.
 // ---------------------------------------------------------------------
 function idJogador(socket) {
   return socket.handshake.auth?.playerId || socket.id;
@@ -253,19 +457,45 @@ function limparPendente(sala, id) {
   sala.pendentes.delete(id);
 }
 
-// O mesmo jogador voltou com um socket novo: transfere a vaga do id antigo para o novo
 function trocarSocket(codigo, sala, antigo, novo, pid) {
   sala.jogadores = sala.jogadores.map((id) => (id === antigo ? novo : id));
   if (sala.host === antigo) sala.host = novo;
   if (sala.liderAtual === antigo) sala.liderAtual = novo;
   if (sala.stop && sala.stop.prontos.delete(antigo)) sala.stop.prontos.add(novo);
+
+  // Transfere progresso/mãos nos novos jogos caso o socket mude após reconexão
+  if (sala.estadoDomino?.maos?.[antigo]) {
+    sala.estadoDomino.maos[novo] = sala.estadoDomino.maos[antigo];
+    delete sala.estadoDomino.maos[antigo];
+  }
+  if (sala.estadoCacaPalavra) {
+    const st = sala.estadoCacaPalavra;
+    if (st.progressoJogadores[antigo]) {
+      st.progressoJogadores[novo] = st.progressoJogadores[antigo];
+      delete st.progressoJogadores[antigo];
+    }
+    st.classificacao = st.classificacao.map((c) => (c.id === antigo ? { ...c, id: novo } : c));
+  }
+  if (sala.estadoCruzadinha) {
+    const st = sala.estadoCruzadinha;
+    if (st.progressoJogadores[antigo]) {
+      st.progressoJogadores[novo] = st.progressoJogadores[antigo];
+      delete st.progressoJogadores[antigo];
+    }
+    st.classificacao = st.classificacao.map((c) => (c.id === antigo ? { ...c, id: novo } : c));
+  }
+  if (sala.estadoMemoria?.paresPorJogador?.[antigo]) {
+    sala.estadoMemoria.paresPorJogador[novo] = sala.estadoMemoria.paresPorJogador[antigo];
+    delete sala.estadoMemoria.paresPorJogador[antigo];
+  }
+
   limparPendente(sala, antigo);
   sala.membros.set(pid, novo);
-  io.in(antigo).socketsLeave(codigo); // tira o socket antigo (se ainda estiver "vivo") da sala
+  io.in(antigo).socketsLeave(codigo);
+  sincronizarListaJogadoresNosJogos(codigo, sala);
   console.log(`🔁 Jogador reconectado na sala [${codigo}]: ${antigo} -> ${novo}`);
 }
 
-// Remove de vez um jogador da sala (saída voluntária ou vaga que expirou)
 function removerJogador(codigo, sala, id) {
   if (!sala.jogadores.includes(id)) return;
 
@@ -275,7 +505,6 @@ function removerJogador(codigo, sala, id) {
   }
 
   if (sala.host === id) {
-    // Host saiu: encerra a sala para todos (menos para ele mesmo)
     io.to(codigo).except(id).emit('sala-encerrada');
     for (const timer of sala.pendentes.values()) clearTimeout(timer);
     io.socketsLeave(codigo);
@@ -287,36 +516,35 @@ function removerJogador(codigo, sala, id) {
   sala.jogadores = sala.jogadores.filter((j) => j !== id);
   io.in(id).socketsLeave(codigo);
 
-  // Se o participante era o líder, a liderança volta para o host
   if (sala.liderAtual === id) sala.liderAtual = sala.host;
   io.to(codigo).emit('atualizar-sala', {
     totalJogadores: sala.jogadores.length,
     lider: sala.liderAtual,
   });
 
+  sincronizarListaJogadoresNosJogos(codigo, sala);
+
   if (sala.stop) {
     sala.stop.prontos.delete(id);
     emitirLobbyStop(codigo, sala);
-    tentarIniciarStop(codigo, sala); // se só faltava quem saiu, a rodada começa
+    tentarIniciarStop(codigo, sala);
   }
   console.log(`👋 ${id} saiu da sala [${codigo}]`);
 }
 
-// Saída voluntária ("Sair da Sala"): libera a vaga na hora
 function sairDaSala(socket) {
   for (const [codigo, sala] of salas) {
     removerJogador(codigo, sala, socket.id);
   }
 }
 
-// Queda de conexão: reserva a vaga por GRACE_MS para o jogador poder voltar
 function aoDesconectar(socket) {
   for (const [codigo, sala] of salas) {
     if (!sala.jogadores.includes(socket.id)) continue;
 
     const id = socket.id;
     if (sala.stop) {
-      sala.stop.prontos.delete(id); // quem está offline não conta como pronto
+      sala.stop.prontos.delete(id);
       emitirLobbyStop(codigo, sala);
     }
 
@@ -345,18 +573,27 @@ io.on('connection', (socket) => {
     }
 
     socket.join(codigoSala);
+    const jogadoresIniciais = [{ id: socket.id, nome: 'Admin' }];
+
     salas.set(codigoSala, {
       jogo,
       host: socket.id,
       liderAtual: socket.id,
       jogadores: [socket.id],
-      membros: new Map([[pid, socket.id]]), // playerId -> socket.id atual
-      pendentes: new Map(),                 // socket.id -> timer da vaga reservada
+      membros: new Map([[pid, socket.id]]),
+      pendentes: new Map(),
       stop: jogo === 'stop' ? novoEstadoStop() : null,
       estadoVelha: jogo === 'velha' ? novoEstadoVelha({ primeiraPartida: true }) : null,
       estadoDama: jogo === 'dama' ? novoEstadoDama({ primeiraPartida: true }) : null,
       estadoXadrez: jogo === 'xadrez' ? novoEstadoXadrez({ primeiraPartida: true }) : null,
       estadoForca: jogo === 'forca' ? novoEstadoForca({ primeiraPartida: true }) : null,
+      estadoDomino: jogo === 'domino' ? novoEstadoDomino({ jogadores: jogadoresIniciais }) : null,
+      estadoCacaPalavra:
+        jogo === 'caca-palavra' ? novoEstadoCacaPalavra({ jogadores: jogadoresIniciais }) : null,
+      estadoCruzadinha:
+        jogo === 'cruzadinha' ? novoEstadoCruzadinha({ jogadores: jogadoresIniciais }) : null,
+      estadoMemoria:
+        jogo === 'memoria' ? novoEstadoMemoria({ jogadores: jogadoresIniciais }) : null,
     });
     socket.emit('sala-criada', {
       codigoSala,
@@ -375,7 +612,6 @@ io.on('connection', (socket) => {
       return;
     }
 
-    // Mesmo jogador voltando (ex.: recarregou a página): reaproveita a vaga dele
     const antigo = sala.membros.get(pid);
     if (antigo && antigo !== socket.id) trocarSocket(codigoSala, sala, antigo, socket.id, pid);
 
@@ -392,7 +628,6 @@ io.on('connection', (socket) => {
 
     socket.join(codigoSala);
 
-    // Confirma só para quem entrou (o App só abre o jogo depois disso)
     socket.emit('sala-entrada', {
       codigoSala,
       jogo: sala.jogo,
@@ -400,17 +635,17 @@ io.on('connection', (socket) => {
       lider: sala.liderAtual,
     });
 
-    // Avisa todos (inclusive o admin) com contagem e líder atualizados
     io.to(codigoSala).emit('atualizar-sala', {
       totalJogadores: sala.jogadores.length,
       lider: sala.liderAtual,
     });
 
+    sincronizarListaJogadoresNosJogos(codigoSala, sala);
+
     if (sala.stop) emitirLobbyStop(codigoSala, sala);
     console.log(`👥 Usuário ${socket.id} entrou na sala [${codigoSala}] (${sala.jogadores.length}/${limiteJogadores})`);
   });
 
-  // Retoma a sala depois de recarregar a página ou de uma queda de conexão
   socket.on('reconectar-sala', ({ codigoSala }) => {
     const sala = salas.get(codigoSala);
     const antigo = sala?.membros.get(pid);
@@ -435,7 +670,7 @@ io.on('connection', (socket) => {
 
     if (sala.stop) {
       emitirLobbyStop(codigoSala, sala);
-      socket.emit('estado-stop', estadoStop(sala)); // reenvia o estado para quem voltou
+      socket.emit('estado-stop', estadoStop(sala));
     }
 
     if (sala.jogo === 'velha' && sala.estadoVelha) {
@@ -453,6 +688,22 @@ io.on('connection', (socket) => {
     if (sala.jogo === 'forca' && sala.estadoForca) {
       socket.emit('estado-forca', sala.estadoForca);
     }
+
+    if (sala.jogo === 'domino' && sala.estadoDomino) {
+      socket.emit('estado-domino', sala.estadoDomino);
+    }
+
+    if (sala.jogo === 'caca-palavra' && sala.estadoCacaPalavra) {
+      socket.emit('estado-caca-palavra', sala.estadoCacaPalavra);
+    }
+
+    if (sala.jogo === 'cruzadinha' && sala.estadoCruzadinha) {
+      socket.emit('estado-cruzadinha', sala.estadoCruzadinha);
+    }
+
+    if (sala.jogo === 'memoria' && sala.estadoMemoria) {
+      socket.emit('estado-memoria', sala.estadoMemoria);
+    }
   });
 
   socket.on('sair-sala', () => sairDaSala(socket));
@@ -464,6 +715,10 @@ io.on('connection', (socket) => {
       if (sala.jogo === 'dama') sala.estadoDama = dados;
       if (sala.jogo === 'xadrez') sala.estadoXadrez = dados;
       if (sala.jogo === 'forca') sala.estadoForca = dados;
+      if (sala.jogo === 'domino') sala.estadoDomino = dados;
+      if (sala.jogo === 'caca-palavra') sala.estadoCacaPalavra = dados;
+      if (sala.jogo === 'cruzadinha') sala.estadoCruzadinha = dados;
+      if (sala.jogo === 'memoria') sala.estadoMemoria = dados;
       io.to(codigoSala).emit('atualizar-jogo', dados);
     }
   });
@@ -477,6 +732,346 @@ io.on('connection', (socket) => {
         io.to(codigoSala).emit('mudar-lideranca', { novoLider: sala.liderAtual });
       }
     }
+  });
+
+  // =========================================================
+  // EVENTOS DO JOGO DA MEMÓRIA (2 A 4 JOGADORES: 18 CARTAS)
+  // =========================================================
+  socket.on('sincronizar-memoria', ({ codigoSala }) => {
+    const sala = salas.get(codigoSala);
+    if (!sala || sala.jogo !== 'memoria' || !sala.jogadores.includes(socket.id)) return;
+    if (!sala.estadoMemoria) {
+      sala.estadoMemoria = novoEstadoMemoria({ jogadores: montarJogadoresSala(sala) });
+    } else {
+      sala.estadoMemoria.jogadores = montarJogadoresSala(sala);
+    }
+    socket.emit('estado-memoria', sala.estadoMemoria);
+  });
+
+  socket.on('iniciar-memoria', ({ codigoSala, cartas }) => {
+    const sala = salas.get(codigoSala);
+    if (!sala || sala.jogo !== 'memoria' || sala.host !== socket.id) return;
+    if (sala.jogadores.length < 2) {
+      socket.emit('erro', { mensagem: 'São necessários pelo menos 2 jogadores para iniciar.' });
+      return;
+    }
+    if (!Array.isArray(cartas) || cartas.length !== 18) return;
+
+    const jogadores = montarJogadoresSala(sala);
+    const numeroPartida = sala.estadoMemoria?.numeroPartida || 1;
+    const placar = sala.estadoMemoria?.placar || {};
+    const paresPorJogador = {};
+    jogadores.forEach((j) => {
+      paresPorJogador[j.id] = { nome: j.nome, pares: 0, ultimaConquistaTs: 0 };
+    });
+
+    // Na 1ª partida o Admin (índice 0) começa; nas seguintes, segue a ordem de entrada na sala
+    const turnoIndex = (numeroPartida - 1) % jogadores.length;
+
+    sala.estadoMemoria = {
+      fase: 'JOGANDO',
+      jogadores,
+      numeroPartida,
+      cartas,
+      cartasViradasIds: [],
+      bloqueadoVirada: false,
+      turnoIndex,
+      paresPorJogador,
+      vencedorInfo: null,
+      placar,
+      ultimaAnimacao: null,
+    };
+
+    io.to(codigoSala).emit('atualizar-jogo', sala.estadoMemoria);
+  });
+
+  socket.on('nova-rodada-memoria', ({ codigoSala }) => {
+    const sala = salas.get(codigoSala);
+    if (!sala || sala.jogo !== 'memoria' || !sala.jogadores.includes(socket.id)) return;
+    const st = sala.estadoMemoria;
+    const proximaPartida = (st?.numeroPartida || 1) + 1;
+    const placarAtual = st?.placar || {};
+
+    sala.estadoMemoria = novoEstadoMemoria({
+      jogadores: montarJogadoresSala(sala),
+      placar: placarAtual,
+      numeroPartida: proximaPartida,
+    });
+    io.to(codigoSala).emit('atualizar-jogo', sala.estadoMemoria);
+  });
+
+  // =========================================================
+  // EVENTOS DA CRUZADINHA (2 A 30 JOGADORES)
+  // =========================================================
+  socket.on('sincronizar-cruzadinha', ({ codigoSala }) => {
+    const sala = salas.get(codigoSala);
+    if (!sala || sala.jogo !== 'cruzadinha' || !sala.jogadores.includes(socket.id)) return;
+    if (!sala.estadoCruzadinha) {
+      sala.estadoCruzadinha = novoEstadoCruzadinha({ jogadores: montarJogadoresSala(sala) });
+    } else {
+      sala.estadoCruzadinha.jogadores = montarJogadoresSala(sala);
+    }
+    socket.emit('estado-cruzadinha', sala.estadoCruzadinha);
+  });
+
+  socket.on('iniciar-cruzadinha', ({ codigoSala, grade, palavrasCruzadas }) => {
+    const sala = salas.get(codigoSala);
+    if (!sala || sala.jogo !== 'cruzadinha' || sala.host !== socket.id) return;
+    if (sala.jogadores.length < 2) {
+      socket.emit('erro', { mensagem: 'São necessários pelo menos 2 jogadores para iniciar.' });
+      return;
+    }
+    if (!Array.isArray(palavrasCruzadas) || palavrasCruzadas.length < 2) return;
+
+    const jogadores = montarJogadoresSala(sala);
+    const placarAtual = sala.estadoCruzadinha?.placar || {};
+    const progressoJogadores = {};
+    jogadores.forEach((j) => {
+      progressoJogadores[j.id] = { nome: j.nome, resolvidas: [], concluiuEmMs: null };
+    });
+
+    sala.estadoCruzadinha = {
+      fase: 'JOGANDO',
+      jogadores,
+      grade,
+      palavrasCruzadas,
+      inicioRodadaTs: Date.now(),
+      progressoJogadores,
+      classificacao: [],
+      vencedorInfo: null,
+      placar: placarAtual,
+    };
+
+    io.to(codigoSala).emit('atualizar-jogo', sala.estadoCruzadinha);
+  });
+
+  socket.on('progresso-cruzadinha', ({ codigoSala, resolvidas, tempoMs }) => {
+    const sala = salas.get(codigoSala);
+    if (!sala || sala.jogo !== 'cruzadinha' || !sala.jogadores.includes(socket.id)) return;
+    const st = sala.estadoCruzadinha;
+    if (!st || st.fase === 'CONFIGURANDO_CRUZADINHA') return;
+
+    const jogadores = montarJogadoresSala(sala);
+    st.jogadores = jogadores;
+    const jogador = jogadores.find((j) => j.id === socket.id);
+    if (!jogador) return;
+
+    const idsValidos = new Set(st.palavrasCruzadas.map((p) => p.id));
+    const resolvidasLimpas = [...new Set((resolvidas || []).filter((id) => idsValidos.has(id)))];
+
+    const prog = st.progressoJogadores[socket.id] || {
+      nome: jogador.nome,
+      resolvidas: [],
+      concluiuEmMs: null,
+    };
+    prog.nome = jogador.nome;
+    prog.resolvidas = resolvidasLimpas;
+    st.progressoJogadores[socket.id] = prog;
+
+    if (resolvidasLimpas.length >= st.palavrasCruzadas.length && prog.concluiuEmMs === null) {
+      const tempoFinalMs = st.inicioRodadaTs
+        ? Math.max(500, Date.now() - st.inicioRodadaTs)
+        : tempoMs || 1000;
+      prog.concluiuEmMs = tempoFinalMs;
+
+      st.classificacao.push({
+        pos: st.classificacao.length + 1,
+        id: socket.id,
+        nome: jogador.nome,
+        resolvidasCount: resolvidasLimpas.length,
+        totalPalavras: st.palavrasCruzadas.length,
+        tempoMs: tempoFinalMs,
+      });
+
+      if (st.classificacao.length === 1) {
+        st.vencedorInfo = {
+          id: socket.id,
+          nome: jogador.nome,
+          tempoMs: tempoFinalMs,
+        };
+        st.placar[jogador.nome] = (st.placar[jogador.nome] || 0) + 1;
+      }
+
+      if (st.classificacao.length >= jogadores.length) {
+        st.fase = 'FINALIZADO';
+      }
+    }
+
+    io.to(codigoSala).emit('atualizar-jogo', st);
+  });
+
+  socket.on('nova-rodada-cruzadinha', ({ codigoSala }) => {
+    const sala = salas.get(codigoSala);
+    if (!sala || sala.jogo !== 'cruzadinha' || sala.host !== socket.id) return;
+    const placarAtual = sala.estadoCruzadinha?.placar || {};
+    sala.estadoCruzadinha = novoEstadoCruzadinha({
+      jogadores: montarJogadoresSala(sala),
+      placar: placarAtual,
+    });
+    io.to(codigoSala).emit('atualizar-jogo', sala.estadoCruzadinha);
+  });
+
+  // =========================================================
+  // EVENTOS DO CAÇA-PALAVRAS (2 A 30 JOGADORES)
+  // =========================================================
+  socket.on('sincronizar-caca-palavra', ({ codigoSala }) => {
+    const sala = salas.get(codigoSala);
+    if (!sala || sala.jogo !== 'caca-palavra' || !sala.jogadores.includes(socket.id)) return;
+    if (!sala.estadoCacaPalavra) {
+      sala.estadoCacaPalavra = novoEstadoCacaPalavra({ jogadores: montarJogadoresSala(sala) });
+    } else {
+      sala.estadoCacaPalavra.jogadores = montarJogadoresSala(sala);
+    }
+    socket.emit('estado-caca-palavra', sala.estadoCacaPalavra);
+  });
+
+  socket.on('iniciar-caca-palavra', ({ codigoSala, palavrasAlvo, grade, posicoesPalavras }) => {
+    const sala = salas.get(codigoSala);
+    if (!sala || sala.jogo !== 'caca-palavra' || sala.host !== socket.id) return;
+    if (sala.jogadores.length < 2) {
+      socket.emit('erro', { mensagem: 'São necessários pelo menos 2 jogadores para iniciar.' });
+      return;
+    }
+    if (!Array.isArray(palavrasAlvo) || palavrasAlvo.length < 2) return;
+
+    const jogadores = montarJogadoresSala(sala);
+    const placarAtual = sala.estadoCacaPalavra?.placar || {};
+    const progressoJogadores = {};
+    jogadores.forEach((j) => {
+      progressoJogadores[j.id] = { nome: j.nome, encontradas: [], concluiuEmMs: null };
+    });
+
+    sala.estadoCacaPalavra = {
+      fase: 'JOGANDO',
+      jogadores,
+      palavrasAlvo,
+      grade,
+      posicoesPalavras,
+      inicioRodadaTs: Date.now(),
+      progressoJogadores,
+      classificacao: [],
+      vencedorInfo: null,
+      placar: placarAtual,
+    };
+
+    io.to(codigoSala).emit('atualizar-jogo', sala.estadoCacaPalavra);
+  });
+
+  socket.on('progresso-caca-palavra', ({ codigoSala, encontradas, tempoMs }) => {
+    const sala = salas.get(codigoSala);
+    if (!sala || sala.jogo !== 'caca-palavra' || !sala.jogadores.includes(socket.id)) return;
+    const st = sala.estadoCacaPalavra;
+    if (!st || st.fase === 'CONFIGURANDO_PALAVRAS') return;
+
+    const jogadores = montarJogadoresSala(sala);
+    st.jogadores = jogadores;
+    const jogador = jogadores.find((j) => j.id === socket.id);
+    if (!jogador) return;
+
+    const palavrasValidasSet = new Set(st.palavrasAlvo);
+    const encontradasLimpas = [
+      ...new Set((encontradas || []).filter((p) => palavrasValidasSet.has(p))),
+    ];
+
+    const prog = st.progressoJogadores[socket.id] || {
+      nome: jogador.nome,
+      encontradas: [],
+      concluiuEmMs: null,
+    };
+    prog.nome = jogador.nome;
+    prog.encontradas = encontradasLimpas;
+    st.progressoJogadores[socket.id] = prog;
+
+    if (encontradasLimpas.length >= st.palavrasAlvo.length && prog.concluiuEmMs === null) {
+      const tempoFinalMs = st.inicioRodadaTs
+        ? Math.max(500, Date.now() - st.inicioRodadaTs)
+        : tempoMs || 1000;
+      prog.concluiuEmMs = tempoFinalMs;
+
+      st.classificacao.push({
+        pos: st.classificacao.length + 1,
+        id: socket.id,
+        nome: jogador.nome,
+        encontradasCount: encontradasLimpas.length,
+        totalPalavras: st.palavrasAlvo.length,
+        tempoMs: tempoFinalMs,
+      });
+
+      if (st.classificacao.length === 1) {
+        st.vencedorInfo = {
+          id: socket.id,
+          nome: jogador.nome,
+          tempoMs: tempoFinalMs,
+        };
+        st.placar[jogador.nome] = (st.placar[jogador.nome] || 0) + 1;
+      }
+
+      if (st.classificacao.length >= jogadores.length) {
+        st.fase = 'FINALIZADO';
+      }
+    }
+
+    io.to(codigoSala).emit('atualizar-jogo', st);
+  });
+
+  socket.on('nova-rodada-caca-palavra', ({ codigoSala }) => {
+    const sala = salas.get(codigoSala);
+    if (!sala || sala.jogo !== 'caca-palavra' || sala.host !== socket.id) return;
+    const placarAtual = sala.estadoCacaPalavra?.placar || {};
+    sala.estadoCacaPalavra = novoEstadoCacaPalavra({
+      jogadores: montarJogadoresSala(sala),
+      placar: placarAtual,
+    });
+    io.to(codigoSala).emit('atualizar-jogo', sala.estadoCacaPalavra);
+  });
+
+  // =========================================================
+  // EVENTOS DO JOGO DE DOMINÓ (2 A 4 JOGADORES: MODO RECREATIVO)
+  // =========================================================
+  socket.on('sincronizar-domino', ({ codigoSala }) => {
+    const sala = salas.get(codigoSala);
+    if (!sala || sala.jogo !== 'domino' || !sala.jogadores.includes(socket.id)) return;
+    if (!sala.estadoDomino) {
+      sala.estadoDomino = novoEstadoDomino({ jogadores: montarJogadoresSala(sala) });
+    } else {
+      sala.estadoDomino.jogadores = montarJogadoresSala(sala);
+    }
+    socket.emit('estado-domino', sala.estadoDomino);
+  });
+
+  socket.on('iniciar-domino', ({ codigoSala }) => {
+    const sala = salas.get(codigoSala);
+    if (!sala || sala.jogo !== 'domino' || sala.host !== socket.id) return;
+    if (sala.jogadores.length < 2) {
+      socket.emit('erro', { mensagem: 'São necessários pelo menos 2 jogadores para iniciar.' });
+      return;
+    }
+
+    const numeroPartida = sala.estadoDomino?.numeroPartida || 1;
+    const placarAtual = sala.estadoDomino?.placar || {};
+    sala.estadoDomino = novoEstadoDomino({
+      jogadores: montarJogadoresSala(sala),
+      placar: placarAtual,
+      numeroPartida,
+      iniciarDireto: true,
+    });
+    io.to(codigoSala).emit('atualizar-jogo', sala.estadoDomino);
+  });
+
+  socket.on('nova-rodada-domino', ({ codigoSala }) => {
+    const sala = salas.get(codigoSala);
+    if (!sala || sala.jogo !== 'domino' || !sala.jogadores.includes(socket.id)) return;
+    if (sala.jogadores.length < 2) return;
+
+    const proximaPartida = (sala.estadoDomino?.numeroPartida || 1) + 1;
+    const placarAtual = sala.estadoDomino?.placar || {};
+    sala.estadoDomino = novoEstadoDomino({
+      jogadores: montarJogadoresSala(sala),
+      placar: placarAtual,
+      numeroPartida: proximaPartida,
+      iniciarDireto: true,
+    });
+    io.to(codigoSala).emit('atualizar-jogo', sala.estadoDomino);
   });
 
   // =========================================================
@@ -562,15 +1157,12 @@ io.on('connection', (socket) => {
   // =========================================================
   // EVENTOS DO STOP (ADEDONHA: MÍNIMO 2, MÁXIMO 4 JOGADORES)
   // =========================================================
-
-  // Quem entra depois (ou monta a tela depois) pede o estado atual da sala
   socket.on('sincronizar-stop', ({ codigoSala }) => {
     const sala = salas.get(codigoSala);
     if (!sala?.stop || !sala.jogadores.includes(socket.id)) return;
     socket.emit('estado-stop', estadoStop(sala));
   });
 
-  // Só o admin escolhe as categorias; os demais veem em tempo real
   socket.on('acao-config-stop', ({ codigoSala, categorias }) => {
     const sala = salas.get(codigoSala);
     if (!sala?.stop || sala.host !== socket.id || sala.stop.emRodada) return;
@@ -600,7 +1192,6 @@ io.on('connection', (socket) => {
     emitirLobbyStop(codigoSala, sala);
   });
 
-  // "Sortear Letra e Iniciar": marca o jogador como pronto. Quando TODOS estiverem prontos, a rodada começa.
   socket.on('pronto-stop', ({ codigoSala, pronto }) => {
     const sala = salas.get(codigoSala);
     if (!sala?.stop || !sala.jogadores.includes(socket.id)) return;
@@ -632,7 +1223,6 @@ io.on('connection', (socket) => {
   socket.on('apertar-stop', ({ codigoSala }) => {
     const sala = salas.get(codigoSala);
     if (!sala?.stop || !sala.jogadores.includes(socket.id) || !sala.stop.emRodada) return;
-    // A rodada acaba aqui; avisa todos para pararem de digitar e enviarem o que preencheram
     sala.stop.emRodada = false;
     io.to(codigoSala).emit('stop-acionado', { quemApertou: socket.id });
   });

@@ -4,6 +4,10 @@ import VelhaGame from './velha/VelhaGame';
 import DamaGame from './dama/DamaGame';
 import XadrezGame from './xadrez/XadrezGame';
 import ForcaGame from './forca/ForcaGame';
+import DominoGame from './domino/DominoGame';
+import CacaPalavraGame from './caca-palavra/CacaPalavraGame';
+import CruzadinhaGame from './cruzadinha/CruzadinhaGame';
+import MemoriaGame from './memoria/MemoriaGame';
 import {
   IconeOrigami,
   IconeStop,
@@ -11,6 +15,10 @@ import {
   IconeDama,
   IconeXadrez,
   IconeForca,
+  IconeDomino,
+  IconeCacaPalavra,
+  IconeCruzadinha,
+  IconeMemoria,
 } from '../components/icones/IconesJogos';
 
 // =====================================================================
@@ -107,6 +115,62 @@ export const JOGOS = [
       borda: 'hover:border-violet-500/60',
       botao: 'bg-violet-600 hover:bg-violet-500 text-white',
       chip: 'text-violet-300',
+    },
+  },
+  {
+    id: 'domino',
+    nome: 'Dominó Tradicional',
+    descricao: 'Encaixe as 28 peças nas pontas da mesa no modo recreativo e bata sua mão primeiro.',
+    jogadores: '2 a 4 jogadores',
+    Icone: IconeDomino,
+    Componente: DominoGame,
+    tema: {
+      faixa: 'from-orange-500/25 to-amber-500/5',
+      borda: 'hover:border-orange-500/60',
+      botao: 'bg-orange-600 hover:bg-orange-500 text-white',
+      chip: 'text-orange-300',
+    },
+  },
+  {
+    id: 'caca-palavra',
+    nome: 'Caça-Palavras',
+    descricao: 'Encontre todas as palavras escondidas no tabuleiro antes dos outros jogadores.',
+    jogadores: '2 a 30 jogadores',
+    Icone: IconeCacaPalavra,
+    Componente: CacaPalavraGame,
+    tema: {
+      faixa: 'from-sky-500/25 to-blue-500/5',
+      borda: 'hover:border-sky-500/60',
+      botao: 'bg-sky-600 hover:bg-sky-500 text-white',
+      chip: 'text-sky-300',
+    },
+  },
+  {
+    id: 'cruzadinha',
+    nome: 'Palavras Cruzadas',
+    descricao: 'Resolva as dicas horizontais e verticais na árvore gerada automaticamente.',
+    jogadores: '2 a 30 jogadores',
+    Icone: IconeCruzadinha,
+    Componente: CruzadinhaGame,
+    tema: {
+      faixa: 'from-fuchsia-500/25 to-pink-500/5',
+      borda: 'hover:border-fuchsia-500/60',
+      botao: 'bg-fuchsia-600 hover:bg-fuchsia-500 text-white',
+      chip: 'text-fuchsia-300',
+    },
+  },
+  {
+    id: 'memoria',
+    nome: 'Jogo da Memória',
+    descricao: 'Vire as cartas de animais e frutas, forme os pares e lidere a classificação.',
+    jogadores: '2 a 4 jogadores',
+    Icone: IconeMemoria,
+    Componente: MemoriaGame,
+    tema: {
+      faixa: 'from-lime-500/25 to-emerald-500/5',
+      borda: 'hover:border-lime-500/60',
+      botao: 'bg-lime-600 hover:bg-lime-500 text-white',
+      chip: 'text-lime-300',
     },
   },
 ];
