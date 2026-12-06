@@ -90,9 +90,6 @@ function encontrarSequenciasCaptura(grade, l, c, pecaAtual, visitadasCapturas = 
         };
         proxGrade[pousoL][pousoC] = pecaAposPasso;
 
-        const novasCapturas = new Set(visitadasCapturas);
-        novasCapturas.add(chaveInimigo);
-
         const passo = {
           deL: l,
           deC: c,
@@ -103,20 +100,29 @@ function encontrarSequenciasCaptura(grade, l, c, pecaAtual, visitadasCapturas = 
           virouDama,
         };
 
-        const continuacoes = encontrarSequenciasCaptura(
-          proxGrade,
-          pousoL,
-          pousoC,
-          pecaAposPasso,
-          novasCapturas
-        );
-
-        if (continuacoes.length > 0) {
-          for (const seq of continuacoes) {
-            sequencias.push([passo, ...seq]);
-          }
-        } else {
+        // Se a peça comum virou Dama nesta captura, a jogada encerra imediatamente
+        // e a vez passa para o adversário sem encadear novas capturas como Dama.
+        if (virouDama) {
           sequencias.push([passo]);
+        } else {
+          const novasCapturas = new Set(visitadasCapturas);
+          novasCapturas.add(chaveInimigo);
+
+          const continuacoes = encontrarSequenciasCaptura(
+            proxGrade,
+            pousoL,
+            pousoC,
+            pecaAposPasso,
+            novasCapturas
+          );
+
+          if (continuacoes.length > 0) {
+            for (const seq of continuacoes) {
+              sequencias.push([passo, ...seq]);
+            }
+          } else {
+            sequencias.push([passo]);
+          }
         }
       }
     } else {
@@ -500,19 +506,21 @@ export default function DamaGame({
       };
     }
 
-    if (devePromoverDama(pecaMovida, mov.paraL)) {
+    const virouDamaAgora = devePromoverDama(pecaMovida, mov.paraL);
+    if (virouDamaAgora) {
       pecaMovida.dama = true;
       animEventos.dama = { l: mov.paraL, c: mov.paraC };
     }
 
     proxGrade[mov.paraL][mov.paraC] = pecaMovida;
 
-    // Na Regra Brasileira, se houve captura e ainda há sequência de captura contínua
-    // a partir da nova posição (respeitando a lei da maioria), o mesmo jogador continua
+    // Na Regra Brasileira, se houve captura e a peça NÃO acabou de virar Dama,
+    // verifica se ainda há sequência de captura contínua a partir da nova posição.
+    // Se acabou de virar Dama, a jogada encerra e a vez passa imediatamente ao outro jogador.
     let proximaCor = turnoCor === 'preto' ? 'branco' : 'preto';
     let proximoTurnoMantido = false;
 
-    if (mov.tipo === 'captura') {
+    if (mov.tipo === 'captura' && !virouDamaAgora) {
       const seqsRestantes = encontrarSequenciasCaptura(
         proxGrade,
         mov.paraL,
@@ -671,7 +679,7 @@ export default function DamaGame({
           {mostrarRegra && (
             <ul className="mt-2.5 pt-2.5 border-t border-slate-800 space-y-1 text-[11px] text-slate-400 list-disc list-inside">
               <li>Peça comum anda 1 casa na diagonal para frente, mas pode capturar para trás.</li>
-              <li>Ao alcançar a última fileira oposta, a peça é promovida a <strong>Dama</strong>.</li>
+              <li>Ao alcançar a última fileira oposta, a peça é promovida a <strong>Dama</strong> e a vez passa imediatamente ao adversário.</li>
               <li>A Dama pode avançar ou recuar várias casas livres na diagonal e pousar em qualquer casa vazia após a peça capturada.</li>
               <li>Vence quem eliminar todas as peças do adversário ou deixá-lo sem jogadas válidas.</li>
             </ul>
