@@ -435,3 +435,77 @@ export function IconeMinhoca({ size = 64, className = '' }) {
     </svg>
   );
 }
+
+export function IconeUno({ size = 64, className = '' }) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 64 64" className={className} aria-hidden="true">
+      {/* Carta de trás (azul) */}
+      <g transform="rotate(-14 25 33)">
+        <rect
+          x="11"
+          y="11"
+          width="27"
+          height="42"
+          rx="5"
+          fill="#2563eb"
+          stroke="#ffffff"
+          strokeWidth="2.4"
+        />
+        <ellipse
+          cx="24.5"
+          cy="32"
+          rx="9.5"
+          ry="14.5"
+          transform="rotate(20 24.5 32)"
+          fill="#ffffff"
+        />
+        <text
+          x="24.5"
+          y="36.5"
+          textAnchor="middle"
+          fontSize="13"
+          fontWeight="900"
+          fill="#2563eb"
+          fontFamily="system-ui, sans-serif"
+        >
+          7
+        </text>
+      </g>
+
+      {/* Carta da frente (vermelha com oval UNO) */}
+      <g transform="rotate(10 39 33)">
+        <rect
+          x="26"
+          y="11"
+          width="27"
+          height="42"
+          rx="5"
+          fill="#dc2626"
+          stroke="#ffffff"
+          strokeWidth="2.4"
+        />
+        <ellipse
+          cx="39.5"
+          cy="32"
+          rx="10"
+          ry="15"
+          transform="rotate(22 39.5 32)"
+          fill="#0f172a"
+          stroke="#fde047"
+          strokeWidth="1.5"
+        />
+        <text
+          x="39.5"
+          y="35"
+          textAnchor="middle"
+          fontSize="9.5"
+          fontWeight="900"
+          fill="#fde047"
+          fontFamily="system-ui, sans-serif"
+        >
+          UNO
+        </text>
+      </g>
+    </svg>
+  );
+}

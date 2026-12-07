@@ -29,6 +29,7 @@ const LIMITES = {
   cruzadinha: 30,
   memoria: 4,
   minhoca: 8,
+  uno: 10,
 };
 
 // Tempo (ms) que a vaga de quem desconectou fica reservada antes de ser liberada
@@ -405,6 +406,290 @@ function verificarFimDeRodadaMinhoca(sala) {
   }
 }
 
+// --- CONFIGURAÇÕES DO JOGO UNO OFICIAL (2 A 10 JOGADORES, 108 CARTAS) ---
+const CORES_VALIDAS_UNO = new Set(['vermelho', 'azul', 'verde', 'amarelo']);
+const NOMES_CORES_UNO = {
+  vermelho: 'Vermelho',
+  azul: 'Azul',
+  verde: 'Verde',
+  amarelo: 'Amarelo',
+  preto: 'Coringa',
+};
+
+function criarBaralhoUnoServer108() {
+  const coresBase = ['vermelho', 'azul', 'verde', 'amarelo'];
+  const baralho = [];
+  let seq = 1;
+
+  for (const cor of coresBase) {
+    baralho.push({ id: `uno-${seq++}-${cor}-0`, cor, tipo: 'numero', valor: '0', pontos: 0 });
+    for (let n = 1; n <= 9; n++) {
+      for (let copia = 0; copia < 2; copia++) {
+        baralho.push({
+          id: `uno-${seq++}-${cor}-${n}-${copia}`,
+          cor,
+          tipo: 'numero',
+          valor: String(n),
+          pontos: n,
+        });
+      }
+    }
+    const especiais = [
+      { tipo: 'mais2', valor: '+2', pontos: 20 },
+      { tipo: 'inverter', valor: 'inverter', pontos: 20 },
+      { tipo: 'bloquear', valor: 'bloquear', pontos: 20 },
+    ];
+    for (const esp of especiais) {
+      for (let copia = 0; copia < 2; copia++) {
+        baralho.push({
+          id: `uno-${seq++}-${cor}-${esp.tipo}-${copia}`,
+          cor,
+          tipo: esp.tipo,
+          valor: esp.valor,
+          pontos: esp.pontos,
+        });
+      }
+    }
+  }
+
+  for (let i = 0; i < 4; i++) {
+    baralho.push({
+      id: `uno-${seq++}-coringa-${i}`,
+      cor: 'preto',
+      tipo: 'coringa',
+      valor: 'coringa',
+      pontos: 50,
+    });
+    baralho.push({
+      id: `uno-${seq++}-coringa4-${i}`,
+      cor: 'preto',
+      tipo: 'coringa4',
+      valor: 'coringa4',
+      pontos: 50,
+    });
+  }
+
+  return baralho;
+}
+
+function formatarNomeCartaUno(carta) {
+  if (!carta) return '';
+  const nomeCor = NOMES_CORES_UNO[carta.cor] || '';
+  if (carta.tipo === 'numero') return `${carta.valor} ${nomeCor}`;
+  if (carta.tipo === 'mais2') return `+2 ${nomeCor}`;
+  if (carta.tipo === 'inverter') return `Inverter ${nomeCor}`;
+  if (carta.tipo === 'bloquear') return `Pular ${nomeCor}`;
+  if (carta.tipo === 'coringa') return 'Coringa';
+  if (carta.tipo === 'coringa4') return 'Coringa +4';
+  return String(carta.valor || '');
+}
+
+function cartaUnoCompativelServer(carta, cartaTopo, corAtiva) {
+  if (!carta || !cartaTopo) return true;
+  if (carta.cor === 'preto') return true;
+  if (corAtiva && carta.cor === corAtiva) return true;
+  if (carta.valor === cartaTopo.valor) return true;
+  return false;
+}
+
+function calcularPontosCartaUno(carta) {
+  if (!carta) return 0;
+  if (typeof carta.pontos === 'number') return carta.pontos;
+  if (carta.tipo === 'numero') return Number(carta.valor) || 0;
+  if (carta.tipo === 'mais2' || carta.tipo === 'inverter' || carta.tipo === 'bloquear') return 20;
+  if (carta.tipo === 'coringa' || carta.tipo === 'coringa4') return 50;
+  return 0;
+}
+
+function comprarCartasDoMonteUno(st, quantidade) {
+  const compradas = [];
+  for (let i = 0; i < quantidade; i++) {
+    if (st.monte.length === 0 && st.descarte.length > 0) {
+      st.monte = embaralharLista(st.descarte);
+      st.descarte = [];
+    }
+    if (st.monte.length === 0) break;
+    compradas.push(st.monte.shift());
+  }
+  st.monteCount = st.monte.length;
+  return compradas;
+}
+
+function obterProximoJogadorAtivoUno(st, passos = 1) {
+  const n = st.jogadores.length;
+  if (n === 0) return null;
+  const ativos = st.jogadores.filter((j) => !j.finalizado);
+  if (ativos.length === 0) return null;
+
+  let idx = st.turnoIndex;
+  const steps = Math.max(0, passos);
+
+  if (steps === 0) {
+    if (!st.jogadores[idx]?.finalizado) return st.jogadores[idx];
+    for (let tent = 0; tent < n; tent++) {
+      idx = (idx + st.direcao + n) % n;
+      if (!st.jogadores[idx].finalizado) return st.jogadores[idx];
+    }
+    return null;
+  }
+
+  for (let p = 0; p < steps; p++) {
+    for (let tent = 0; tent < n; tent++) {
+      idx = (idx + st.direcao + n) % n;
+      if (!st.jogadores[idx].finalizado) break;
+    }
+  }
+
+  return st.jogadores[idx] || null;
+}
+
+function avancarTurnoUno(st, passos = 1) {
+  const n = st.jogadores.length;
+  if (n === 0) return;
+  const ativos = st.jogadores.filter((j) => !j.finalizado);
+  if (ativos.length === 0) return;
+
+  let idx = st.turnoIndex;
+  const steps = Math.max(0, passos);
+
+  if (steps === 0) {
+    if (st.jogadores[idx]?.finalizado) {
+      for (let tent = 0; tent < n; tent++) {
+        idx = (idx + st.direcao + n) % n;
+        if (!st.jogadores[idx].finalizado) break;
+      }
+    }
+    st.turnoIndex = idx;
+    return;
+  }
+
+  for (let p = 0; p < steps; p++) {
+    for (let tent = 0; tent < n; tent++) {
+      idx = (idx + st.direcao + n) % n;
+      if (!st.jogadores[idx].finalizado) break;
+    }
+  }
+
+  st.turnoIndex = idx;
+}
+
+function novoEstadoUno({
+  jogadores = [],
+  placarGeral = {},
+  numeroPartida = 1,
+  baralhoRecebido = null,
+  iniciarDireto = false,
+} = {}) {
+  const jogadoresUno = jogadores.map((j, idx) => ({
+    id: j.id,
+    nome: j.nome,
+    ordemChegada: idx + 1,
+    finalizado: false,
+    posicaoFinal: null,
+    pontosPartida: 0,
+    gritouUno: false,
+  }));
+
+  const placarAtualizado = { ...placarGeral };
+  jogadoresUno.forEach((j) => {
+    if (!placarAtualizado[j.nome]) {
+      placarAtualizado[j.nome] = { pontos: 0, vitorias: 0 };
+    }
+  });
+
+  if (!iniciarDireto || jogadoresUno.length < 2) {
+    return {
+      fase: 'AGUARDANDO_INICIO',
+      jogadores: jogadoresUno,
+      maos: {},
+      monte: [],
+      monteCount: 0,
+      descarte: [],
+      cartaTopo: null,
+      corAtiva: 'vermelho',
+      direcao: 1,
+      turnoIndex: 0,
+      aguardandoCor: false,
+      coringa4Pendente: false,
+      comprouNaVez: false,
+      numeroPartida,
+      classificacao: [],
+      placarGeral: placarAtualizado,
+      ultimaAnimacao: null,
+    };
+  }
+
+  const baseBaralho =
+    Array.isArray(baralhoRecebido) && baralhoRecebido.length === 108
+      ? baralhoRecebido
+      : criarBaralhoUnoServer108();
+  const baralho = embaralharLista(baseBaralho);
+
+  const maos = {};
+  jogadoresUno.forEach((j, idx) => {
+    maos[j.id] = baralho.slice(idx * 7, (idx + 1) * 7);
+  });
+
+  const restante = baralho.slice(jogadoresUno.length * 7);
+  // Garante que a carta inicial na mesa seja uma carta numérica colorida para abrir limpo
+  let idxCartaInicial = restante.findIndex((c) => c.tipo === 'numero');
+  if (idxCartaInicial < 0) idxCartaInicial = 0;
+  const [cartaTopo] = restante.splice(idxCartaInicial, 1);
+
+  const turnoInicial = (numeroPartida - 1) % jogadoresUno.length;
+  const jogadorQueAbre = jogadoresUno[turnoInicial];
+
+  return {
+    fase: 'JOGANDO',
+    jogadores: jogadoresUno,
+    maos,
+    monte: restante,
+    monteCount: restante.length,
+    descarte: [],
+    cartaTopo,
+    corAtiva: cartaTopo?.cor && cartaTopo.cor !== 'preto' ? cartaTopo.cor : 'vermelho',
+    direcao: 1,
+    turnoIndex: turnoInicial,
+    aguardandoCor: false,
+    coringa4Pendente: false,
+    comprouNaVez: false,
+    numeroPartida,
+    classificacao: [],
+    placarGeral: placarAtualizado,
+    ultimaAnimacao: {
+      tipo: 'acerto',
+      texto: `🎴 Partida #${numeroPartida} iniciada! ${jogadorQueAbre.nome} começa a rodada.`,
+      ts: Date.now(),
+    },
+  };
+}
+
+function finalizarPartidaUnoSeRestarUm(st) {
+  if (!st || st.fase !== 'JOGANDO') return false;
+  const ativos = st.jogadores.filter((j) => !j.finalizado);
+  if (ativos.length <= 1) {
+    st.fase = 'FINALIZADO';
+    st.aguardandoCor = false;
+    st.coringa4Pendente = false;
+    st.comprouNaVez = false;
+
+    if (ativos.length === 1) {
+      const ultimo = ativos[0];
+      const posUltimo = st.classificacao.length + 1;
+      ultimo.posicaoFinal = posUltimo;
+      st.classificacao.push({
+        posicao: posUltimo,
+        id: ultimo.id,
+        nome: ultimo.nome,
+        pontosPartida: 0,
+        cartasRestantes: (st.maos[ultimo.id] || []).length,
+      });
+    }
+    return true;
+  }
+  return false;
+}
+
 function sincronizarListaJogadoresNosJogos(codigo, sala) {
   const listaJogadores = montarJogadoresSala(sala);
 
@@ -450,6 +735,60 @@ function sincronizarListaJogadoresNosJogos(codigo, sala) {
       }
     });
     io.to(codigo).emit('estado-memoria', st);
+  }
+
+  if (sala.jogo === 'uno' && sala.estadoUno) {
+    const st = sala.estadoUno;
+
+    if (st.fase === 'AGUARDANDO_INICIO') {
+      st.jogadores = listaJogadores.map((j, idx) => ({
+        id: j.id,
+        nome: j.nome,
+        ordemChegada: idx + 1,
+        finalizado: false,
+        posicaoFinal: null,
+        pontosPartida: 0,
+        gritouUno: false,
+      }));
+      listaJogadores.forEach((j) => {
+        if (!st.placarGeral[j.nome]) {
+          st.placarGeral[j.nome] = { pontos: 0, vitorias: 0 };
+        }
+      });
+    } else if (st.fase === 'JOGANDO') {
+      const idsNaSala = new Set(listaJogadores.map((j) => j.id));
+      const jogadorAtualDaVez = st.jogadores[st.turnoIndex]?.id || null;
+
+      // Devolve cartas de quem saiu definitivamente para o monte e remove da rodada
+      st.jogadores.forEach((j) => {
+        if (!idsNaSala.has(j.id) && Array.isArray(st.maos[j.id])) {
+          st.monte.push(...st.maos[j.id]);
+          delete st.maos[j.id];
+        }
+      });
+      st.monteCount = st.monte.length;
+
+      st.jogadores = st.jogadores
+        .filter((j) => idsNaSala.has(j.id))
+        .map((j, idx) => ({ ...j, ordemChegada: idx + 1 }));
+
+      if (st.jogadores.length > 0) {
+        const novoIdx = st.jogadores.findIndex((j) => j.id === jogadorAtualDaVez);
+        if (novoIdx >= 0 && !st.jogadores[novoIdx].finalizado) {
+          st.turnoIndex = novoIdx;
+        } else {
+          st.turnoIndex = st.turnoIndex % st.jogadores.length;
+          st.aguardandoCor = false;
+          st.coringa4Pendente = false;
+          st.comprouNaVez = false;
+          avancarTurnoUno(st, 0);
+        }
+      }
+
+      finalizarPartidaUnoSeRestarUm(st);
+    }
+
+    io.to(codigo).emit('estado-uno', st);
   }
 
   if (sala.jogo === 'minhoca' && sala.estadoMinhoca) {
@@ -628,6 +967,15 @@ function trocarSocket(codigo, sala, antigo, novo, pid) {
       j.id === antigo ? { ...j, id: novo } : j
     );
   }
+  if (sala.estadoUno) {
+    const st = sala.estadoUno;
+    st.jogadores = st.jogadores.map((j) => (j.id === antigo ? { ...j, id: novo } : j));
+    if (st.maos?.[antigo]) {
+      st.maos[novo] = st.maos[antigo];
+      delete st.maos[antigo];
+    }
+    st.classificacao = st.classificacao.map((c) => (c.id === antigo ? { ...c, id: novo } : c));
+  }
 
   limparPendente(sala, antigo);
   sala.membros.set(pid, novo);
@@ -736,6 +1084,7 @@ io.on('connection', (socket) => {
         jogo === 'memoria' ? novoEstadoMemoria({ jogadores: jogadoresIniciais }) : null,
       estadoMinhoca:
         jogo === 'minhoca' ? novoEstadoMinhoca({ jogadores: jogadoresIniciais }) : null,
+      estadoUno: jogo === 'uno' ? novoEstadoUno({ jogadores: jogadoresIniciais }) : null,
     });
     socket.emit('sala-criada', {
       codigoSala,
@@ -850,6 +1199,10 @@ io.on('connection', (socket) => {
     if (sala.jogo === 'minhoca' && sala.estadoMinhoca) {
       socket.emit('estado-minhoca', sala.estadoMinhoca);
     }
+
+    if (sala.jogo === 'uno' && sala.estadoUno) {
+      socket.emit('estado-uno', sala.estadoUno);
+    }
   });
 
   socket.on('sair-sala', () => sairDaSala(socket));
@@ -866,6 +1219,7 @@ io.on('connection', (socket) => {
       if (sala.jogo === 'cruzadinha') sala.estadoCruzadinha = dados;
       if (sala.jogo === 'memoria') sala.estadoMemoria = dados;
       if (sala.jogo === 'minhoca') sala.estadoMinhoca = dados;
+      if (sala.jogo === 'uno') sala.estadoUno = dados;
       io.to(codigoSala).emit('atualizar-jogo', dados);
     }
   });
@@ -879,6 +1233,400 @@ io.on('connection', (socket) => {
         io.to(codigoSala).emit('mudar-lideranca', { novoLider: sala.liderAtual });
       }
     }
+  });
+
+  // =========================================================
+  // EVENTOS DO UNO OFICIAL (2 A 10 JOGADORES, 108 CARTAS)
+  // =========================================================
+  socket.on('sincronizar-uno', ({ codigoSala }) => {
+    const sala = salas.get(codigoSala);
+    if (!sala || sala.jogo !== 'uno' || !sala.jogadores.includes(socket.id)) return;
+    if (!sala.estadoUno) {
+      sala.estadoUno = novoEstadoUno({ jogadores: montarJogadoresSala(sala) });
+    }
+    socket.emit('estado-uno', sala.estadoUno);
+  });
+
+  socket.on('iniciar-uno', ({ codigoSala, baralho }) => {
+    const sala = salas.get(codigoSala);
+    if (!sala || sala.jogo !== 'uno' || sala.host !== socket.id) return;
+    if (sala.jogadores.length < 2) {
+      socket.emit('erro', { mensagem: 'São necessários pelo menos 2 jogadores para iniciar.' });
+      return;
+    }
+
+    const numeroPartida = sala.estadoUno?.numeroPartida || 1;
+    const placarGeral = sala.estadoUno?.placarGeral || {};
+
+    sala.estadoUno = novoEstadoUno({
+      jogadores: montarJogadoresSala(sala),
+      placarGeral,
+      numeroPartida,
+      baralhoRecebido: baralho,
+      iniciarDireto: true,
+    });
+
+    io.to(codigoSala).emit('atualizar-jogo', sala.estadoUno);
+  });
+
+  socket.on('jogar-carta-uno', ({ codigoSala, cartaId }) => {
+    const sala = salas.get(codigoSala);
+    if (!sala || sala.jogo !== 'uno' || !sala.jogadores.includes(socket.id)) return;
+    const st = sala.estadoUno;
+    if (!st || st.fase !== 'JOGANDO') return;
+
+    if (st.aguardandoCor) {
+      socket.emit('erro', { mensagem: 'Escolha primeiro a cor do Coringa!' });
+      return;
+    }
+
+    const jogadorAtual = st.jogadores[st.turnoIndex];
+    if (!jogadorAtual || jogadorAtual.id !== socket.id) {
+      socket.emit('erro', { mensagem: 'Aguarde a sua vez para jogar!' });
+      return;
+    }
+
+    const mao = st.maos[socket.id] || [];
+    const idxCarta = mao.findIndex((c) => c.id === cartaId);
+    if (idxCarta < 0) return;
+
+    const carta = mao[idxCarta];
+
+    // Se o jogador ERROU a carta, dispara feedback de erro e passa para o próximo jogador
+    if (!cartaUnoCompativelServer(carta, st.cartaTopo, st.corAtiva)) {
+      st.comprouNaVez = false;
+      st.ultimaAnimacao = {
+        tipo: 'erro',
+        texto: `❌ ${jogadorAtual.nome} errou ao jogar ${formatarNomeCartaUno(carta)} e passou a vez!`,
+        autorId: socket.id,
+        autorNome: jogadorAtual.nome,
+        ts: Date.now(),
+      };
+      avancarTurnoUno(st, 1);
+      io.to(codigoSala).emit('atualizar-jogo', st);
+      return;
+    }
+
+    // ACERTOU a carta: remove da mão e coloca na mesa
+    mao.splice(idxCarta, 1);
+    st.maos[socket.id] = mao;
+    if (st.cartaTopo) {
+      st.descarte.push(st.cartaTopo);
+    }
+    st.cartaTopo = carta;
+    st.comprouNaVez = false;
+
+    // Verifica se o jogador zerou todas as suas cartas
+    if (mao.length === 0) {
+      jogadorAtual.finalizado = true;
+      const posicao = st.classificacao.length + 1;
+      jogadorAtual.posicaoFinal = posicao;
+
+      // Soma pontos das cartas restantes na mão dos oponentes + bônus de colocação
+      let pontosCartasOponentes = 0;
+      st.jogadores.forEach((outro) => {
+        if (!outro.finalizado && outro.id !== socket.id) {
+          const maoOutro = st.maos[outro.id] || [];
+          maoOutro.forEach((c) => {
+            pontosCartasOponentes += calcularPontosCartaUno(c);
+          });
+        }
+      });
+      const bonusColocacao = Math.max(10, (st.jogadores.length - posicao) * 15);
+      const pontosGanhos = pontosCartasOponentes + bonusColocacao;
+
+      jogadorAtual.pontosPartida = pontosGanhos;
+      if (!st.placarGeral[jogadorAtual.nome]) {
+        st.placarGeral[jogadorAtual.nome] = { pontos: 0, vitorias: 0 };
+      }
+      st.placarGeral[jogadorAtual.nome].pontos += pontosGanhos;
+      if (posicao === 1) {
+        st.placarGeral[jogadorAtual.nome].vitorias += 1;
+      }
+
+      st.classificacao.push({
+        posicao,
+        id: jogadorAtual.id,
+        nome: jogadorAtual.nome,
+        pontosPartida: pontosGanhos,
+        cartasRestantes: 0,
+      });
+
+      // Se restou apenas 1 jogador com cartas, encerra a partida
+      if (finalizarPartidaUnoSeRestarUm(st)) {
+        st.ultimaAnimacao = {
+          tipo: 'acerto',
+          texto: `🏆 ${jogadorAtual.nome} jogou ${formatarNomeCartaUno(carta)} e encerrou a partida!`,
+          autorId: socket.id,
+          autorNome: jogadorAtual.nome,
+          carta,
+          ts: Date.now(),
+        };
+        io.to(codigoSala).emit('atualizar-jogo', st);
+        return;
+      }
+    }
+
+    const ativosCount = st.jogadores.filter((j) => !j.finalizado).length;
+
+    // Efeitos das cartas (normais e especiais)
+    if (carta.tipo === 'numero') {
+      st.corAtiva = carta.cor;
+      st.ultimaAnimacao = {
+        tipo: 'acerto',
+        texto: `✅ ${jogadorAtual.nome} jogou ${formatarNomeCartaUno(carta)}!`,
+        autorId: socket.id,
+        autorNome: jogadorAtual.nome,
+        carta,
+        ts: Date.now(),
+      };
+      avancarTurnoUno(st, 1);
+    } else if (carta.tipo === 'bloquear') {
+      st.corAtiva = carta.cor;
+      const pulado = obterProximoJogadorAtivoUno(st, 1);
+      st.ultimaAnimacao = {
+        tipo: 'acerto',
+        texto: `⊘ ${jogadorAtual.nome} jogou ${formatarNomeCartaUno(carta)} e pulou ${pulado?.nome || 'o próximo'}!`,
+        autorId: socket.id,
+        autorNome: jogadorAtual.nome,
+        carta,
+        ts: Date.now(),
+      };
+      avancarTurnoUno(st, 2);
+    } else if (carta.tipo === 'inverter') {
+      st.corAtiva = carta.cor;
+      st.direcao = st.direcao === 1 ? -1 : 1;
+      if (ativosCount === 2 && !jogadorAtual.finalizado) {
+        st.ultimaAnimacao = {
+          tipo: 'acerto',
+          texto: `⇄ ${jogadorAtual.nome} inverteu o sentido e joga novamente!`,
+          autorId: socket.id,
+          autorNome: jogadorAtual.nome,
+          carta,
+          ts: Date.now(),
+        };
+        avancarTurnoUno(st, 0);
+      } else {
+        st.ultimaAnimacao = {
+          tipo: 'acerto',
+          texto: `⇄ ${jogadorAtual.nome} jogou ${formatarNomeCartaUno(carta)} e inverteu o sentido!`,
+          autorId: socket.id,
+          autorNome: jogadorAtual.nome,
+          carta,
+          ts: Date.now(),
+        };
+        avancarTurnoUno(st, 1);
+      }
+    } else if (carta.tipo === 'mais2') {
+      st.corAtiva = carta.cor;
+      const alvo = obterProximoJogadorAtivoUno(st, 1);
+      if (alvo) {
+        const compradas = comprarCartasDoMonteUno(st, 2);
+        st.maos[alvo.id] = [...(st.maos[alvo.id] || []), ...compradas];
+        alvo.gritouUno = false;
+      }
+      st.ultimaAnimacao = {
+        tipo: 'acerto',
+        texto: `💥 ${jogadorAtual.nome} jogou +2! ${alvo?.nome || 'Próximo'} comprou 2 cartas e perdeu a vez!`,
+        autorId: socket.id,
+        autorNome: jogadorAtual.nome,
+        carta,
+        ts: Date.now(),
+      };
+      avancarTurnoUno(st, 2);
+    } else if (carta.tipo === 'coringa') {
+      if (jogadorAtual.finalizado) {
+        st.corAtiva = 'vermelho';
+        st.ultimaAnimacao = {
+          tipo: 'acerto',
+          texto: `🌈 ${jogadorAtual.nome} bateu com um Coringa!`,
+          autorId: socket.id,
+          autorNome: jogadorAtual.nome,
+          carta,
+          ts: Date.now(),
+        };
+        avancarTurnoUno(st, 1);
+      } else {
+        st.aguardandoCor = true;
+        st.coringa4Pendente = false;
+        st.ultimaAnimacao = {
+          tipo: 'acerto',
+          texto: `🌈 ${jogadorAtual.nome} jogou Coringa e está escolhendo a cor...`,
+          autorId: socket.id,
+          autorNome: jogadorAtual.nome,
+          carta,
+          ts: Date.now(),
+        };
+      }
+    } else if (carta.tipo === 'coringa4') {
+      if (jogadorAtual.finalizado) {
+        st.corAtiva = 'vermelho';
+        const alvo = obterProximoJogadorAtivoUno(st, 1);
+        if (alvo) {
+          const compradas = comprarCartasDoMonteUno(st, 4);
+          st.maos[alvo.id] = [...(st.maos[alvo.id] || []), ...compradas];
+          alvo.gritouUno = false;
+        }
+        st.ultimaAnimacao = {
+          tipo: 'acerto',
+          texto: `🔥 ${jogadorAtual.nome} bateu com Coringa +4! ${alvo?.nome || 'Próximo'} comprou 4 cartas!`,
+          autorId: socket.id,
+          autorNome: jogadorAtual.nome,
+          carta,
+          ts: Date.now(),
+        };
+        avancarTurnoUno(st, 2);
+      } else {
+        st.aguardandoCor = true;
+        st.coringa4Pendente = true;
+        st.ultimaAnimacao = {
+          tipo: 'acerto',
+          texto: `🔥 ${jogadorAtual.nome} jogou Coringa +4 e está escolhendo a cor...`,
+          autorId: socket.id,
+          autorNome: jogadorAtual.nome,
+          carta,
+          ts: Date.now(),
+        };
+      }
+    }
+
+    io.to(codigoSala).emit('atualizar-jogo', st);
+  });
+
+  socket.on('escolher-cor-uno', ({ codigoSala, cor }) => {
+    const sala = salas.get(codigoSala);
+    if (!sala || sala.jogo !== 'uno' || !sala.jogadores.includes(socket.id)) return;
+    const st = sala.estadoUno;
+    if (!st || st.fase !== 'JOGANDO' || !st.aguardandoCor) return;
+
+    const jogadorAtual = st.jogadores[st.turnoIndex];
+    if (!jogadorAtual || jogadorAtual.id !== socket.id) return;
+    if (!CORES_VALIDAS_UNO.has(cor)) return;
+
+    st.corAtiva = cor;
+    st.aguardandoCor = false;
+
+    if (st.coringa4Pendente) {
+      st.coringa4Pendente = false;
+      const alvo = obterProximoJogadorAtivoUno(st, 1);
+      if (alvo) {
+        const compradas = comprarCartasDoMonteUno(st, 4);
+        st.maos[alvo.id] = [...(st.maos[alvo.id] || []), ...compradas];
+        alvo.gritouUno = false;
+      }
+      st.ultimaAnimacao = {
+        tipo: 'acerto',
+        texto: `🔥 ${jogadorAtual.nome} escolheu ${NOMES_CORES_UNO[cor]}! ${alvo?.nome || 'Próximo'} comprou +4 e perdeu a vez!`,
+        autorId: socket.id,
+        autorNome: jogadorAtual.nome,
+        ts: Date.now(),
+      };
+      avancarTurnoUno(st, 2);
+    } else {
+      st.ultimaAnimacao = {
+        tipo: 'acerto',
+        texto: `🌈 ${jogadorAtual.nome} definiu a cor ativa como ${NOMES_CORES_UNO[cor]}!`,
+        autorId: socket.id,
+        autorNome: jogadorAtual.nome,
+        ts: Date.now(),
+      };
+      avancarTurnoUno(st, 1);
+    }
+
+    io.to(codigoSala).emit('atualizar-jogo', st);
+  });
+
+  socket.on('comprar-carta-uno', ({ codigoSala }) => {
+    const sala = salas.get(codigoSala);
+    if (!sala || sala.jogo !== 'uno' || !sala.jogadores.includes(socket.id)) return;
+    const st = sala.estadoUno;
+    if (!st || st.fase !== 'JOGANDO' || st.aguardandoCor || st.comprouNaVez) return;
+
+    const jogadorAtual = st.jogadores[st.turnoIndex];
+    if (!jogadorAtual || jogadorAtual.id !== socket.id) return;
+
+    const compradas = comprarCartasDoMonteUno(st, 1);
+    if (compradas.length > 0) {
+      st.maos[socket.id] = [...(st.maos[socket.id] || []), ...compradas];
+      jogadorAtual.gritouUno = false;
+      st.comprouNaVez = true;
+      st.ultimaAnimacao = {
+        tipo: 'acerto',
+        texto: `🃏 ${jogadorAtual.nome} comprou 1 carta do monte.`,
+        ts: Date.now(),
+      };
+    } else {
+      st.ultimaAnimacao = {
+        tipo: 'erro',
+        texto: `⏭️ Monte vazio! ${jogadorAtual.nome} passou a vez.`,
+        ts: Date.now(),
+      };
+      avancarTurnoUno(st, 1);
+    }
+
+    io.to(codigoSala).emit('atualizar-jogo', st);
+  });
+
+  socket.on('passar-vez-uno', ({ codigoSala }) => {
+    const sala = salas.get(codigoSala);
+    if (!sala || sala.jogo !== 'uno' || !sala.jogadores.includes(socket.id)) return;
+    const st = sala.estadoUno;
+    if (!st || st.fase !== 'JOGANDO' || st.aguardandoCor || !st.comprouNaVez) return;
+
+    const jogadorAtual = st.jogadores[st.turnoIndex];
+    if (!jogadorAtual || jogadorAtual.id !== socket.id) return;
+
+    st.comprouNaVez = false;
+    st.ultimaAnimacao = {
+      tipo: 'erro',
+      texto: `⏭️ ${jogadorAtual.nome} passou a vez.`,
+      ts: Date.now(),
+    };
+    avancarTurnoUno(st, 1);
+
+    io.to(codigoSala).emit('atualizar-jogo', st);
+  });
+
+  socket.on('gritar-uno', ({ codigoSala }) => {
+    const sala = salas.get(codigoSala);
+    if (!sala || sala.jogo !== 'uno' || !sala.jogadores.includes(socket.id)) return;
+    const st = sala.estadoUno;
+    if (!st || st.fase !== 'JOGANDO') return;
+
+    const jogador = st.jogadores.find((j) => j.id === socket.id);
+    const mao = st.maos[socket.id] || [];
+    if (!jogador || jogador.finalizado || mao.length > 2) return;
+
+    jogador.gritouUno = true;
+    st.ultimaAnimacao = {
+      tipo: 'uno',
+      texto: `📣 ${jogador.nome} gritou UNO!`,
+      ts: Date.now(),
+    };
+
+    io.to(codigoSala).emit('atualizar-jogo', st);
+  });
+
+  socket.on('nova-rodada-uno', ({ codigoSala, baralho }) => {
+    const sala = salas.get(codigoSala);
+    if (!sala || sala.jogo !== 'uno' || sala.host !== socket.id) return;
+    if (sala.jogadores.length < 2) {
+      socket.emit('erro', { mensagem: 'São necessários pelo menos 2 jogadores para iniciar.' });
+      return;
+    }
+
+    const proximaPartida = (sala.estadoUno?.numeroPartida || 1) + 1;
+    const placarGeral = sala.estadoUno?.placarGeral || {};
+
+    sala.estadoUno = novoEstadoUno({
+      jogadores: montarJogadoresSala(sala),
+      placarGeral,
+      numeroPartida: proximaPartida,
+      baralhoRecebido: baralho,
+      iniciarDireto: true,
+    });
+
+    io.to(codigoSala).emit('atualizar-jogo', sala.estadoUno);
   });
 
   // =========================================================

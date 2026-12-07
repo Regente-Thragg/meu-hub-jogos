@@ -9,6 +9,7 @@ import CacaPalavraGame from './caca-palavra/CacaPalavraGame';
 import CruzadinhaGame from './cruzadinha/CruzadinhaGame';
 import MemoriaGame from './memoria/MemoriaGame';
 import MinhocaGame from './minhoca/MinhocaGame';
+import UnoGame from './uno/UnoGame';
 import {
   IconeOrigami,
   IconeStop,
@@ -21,6 +22,7 @@ import {
   IconeCruzadinha,
   IconeMemoria,
   IconeMinhoca,
+  IconeUno,
 } from '../components/icones/IconesJogos';
 
 // =====================================================================
@@ -187,6 +189,20 @@ export const JOGOS = [
       borda: 'hover:border-teal-500/60',
       botao: 'bg-teal-600 hover:bg-teal-500 text-white',
       chip: 'text-teal-300',
+    },
+  },
+  {
+    id: 'uno',
+    nome: 'UNO Oficial',
+    descricao: 'Combine cores ou números, use cartas especiais e zere sua mão antes dos outros jogadores.',
+    jogadores: '2 a 10 jogadores',
+    Icone: IconeUno,
+    Componente: UnoGame,
+    tema: {
+      faixa: 'from-red-500/25 to-yellow-500/5',
+      borda: 'hover:border-red-500/60',
+      botao: 'bg-red-600 hover:bg-red-500 text-white',
+      chip: 'text-red-300',
     },
   },
 ];
