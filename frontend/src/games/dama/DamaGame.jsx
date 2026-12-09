@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useState, useEffect, useMemo, useRef } from 'react';
 import {
   ArrowLeft,
   RotateCcw,
@@ -8,7 +8,10 @@ import {
   Info,
   Sparkles,
   ShieldCheck,
+  Volume2,
+  VolumeX,
 } from 'lucide-react';
+import { iniciarTrilha, pararTrilha, tocarSom, alternarMudo, estaMudo } from '../../utils/audio';
 
 const TAMANHO = 8;
 const DIRECOES_DIAGONAIS = [
@@ -355,20 +358,47 @@ export default function DamaGame({
   const [placar, setPlacar] = useState({ admin: 0, convidado: 0 });
   const [selecionada, setSelecionada] = useState(null); // { l, c }
   const [mostrarRegra, setMostrarRegra] = useState(false);
+  const [mudo, setMudo] = useState(() => estaMudo());
 
   // Estados de animação intuitiva
   const [animMovimento, setAnimMovimento] = useState(null); // { paraL, paraC, key }
   const [animDama, setAnimDama] = useState(null); // { l, c, key }
   const [animEliminada, setAnimEliminada] = useState(null); // { l, c, cor, key }
 
-  const souAdmin = lider ? lider === socket.id : totalJogadores === 1;
+  const jogadoresAnterioresRef = useRef(totalJogadores);
+
+  const souAdmin = lider ? lider === socket?.id : totalJogadores === 1;
   const minhaCor = souAdmin ? corAdmin : corConvidado;
   const meuTurno =
     fase === 'JOGANDO' && totalJogadores >= 2 && turnoCor === minhaCor;
 
-  const dispararAnimacoes = (eventosAnim) => {
+  // Trilha sonora própria das Damas
+  useEffect(() => {
+    iniciarTrilha('dama');
+    return () => pararTrilha();
+  }, []);
+
+  // Som de entrada quando o Convidado entra na sala
+  useEffect(() => {
+    if (jogadoresAnterioresRef.current < 2 && totalJogadores >= 2) {
+      tocarSom('entrada');
+    }
+    jogadoresAnterioresRef.current = totalJogadores;
+  }, [totalJogadores]);
+
+  const handleAlternarSom = () => {
+    const novoEstadoMudo = alternarMudo();
+    setMudo(novoEstadoMudo);
+    if (!novoEstadoMudo) {
+      iniciarTrilha('dama');
+      tocarSom('clique');
+    }
+  };
+
+  const dispararAnimacoes = (eventosAnim, dadosFim = null) => {
     if (!eventosAnim) return;
     const stamp = Date.now() + Math.random();
+
     if (eventosAnim.movimento) {
       setAnimMovimento({ ...eventosAnim.movimento, key: stamp });
       setTimeout(() => setAnimMovimento(null), 450);
@@ -380,6 +410,24 @@ export default function DamaGame({
     if (eventosAnim.eliminada) {
       setAnimEliminada({ ...eventosAnim.eliminada, key: stamp });
       setTimeout(() => setAnimEliminada(null), 650);
+    }
+
+    // Efeitos sonoros detalhados de acordo com o lance
+    if (eventosAnim.dama) {
+      tocarSom('promocao');
+    } else if (eventosAnim.eliminada) {
+      tocarSom('captura');
+    } else if (eventosAnim.movimento) {
+      tocarSom('peca-mover');
+    }
+
+    if (dadosFim?.fase === 'FINALIZADO' && dadosFim?.vencedorPapel) {
+      const euVenci =
+        (souAdmin && dadosFim.vencedorPapel === 'admin') ||
+        (!souAdmin && dadosFim.vencedorPapel === 'convidado');
+      setTimeout(() => {
+        tocarSom(euVenci ? 'vitoria' : 'derrota');
+      }, 220);
     }
   };
 
@@ -397,12 +445,17 @@ export default function DamaGame({
     setSelecionada(null);
 
     if (comAnimacao && dados.ultimaAnimacao) {
-      dispararAnimacoes(dados.ultimaAnimacao);
+      dispararAnimacoes(dados.ultimaAnimacao, dados);
     }
   };
 
   useEffect(() => {
-    const aoAtualizarJogo = (dados) => aplicarEstado(dados, true);
+    if (!socket) return;
+
+    const aoAtualizarJogo = (dados) => {
+      if (dados?.autorId && dados.autorId === socket.id) return;
+      aplicarEstado(dados, true);
+    };
     const aoSincronizarDama = (dados) => aplicarEstado(dados, false);
 
     socket.on('atualizar-jogo', aoAtualizarJogo);
@@ -414,7 +467,7 @@ export default function DamaGame({
       socket.off('atualizar-jogo', aoAtualizarJogo);
       socket.off('estado-dama', aoSincronizarDama);
     };
-  }, [socket, codigoSala]);
+  }, [socket, codigoSala, souAdmin]);
 
   const legalidade = useMemo(() => {
     if (fase !== 'JOGANDO') {
@@ -434,11 +487,13 @@ export default function DamaGame({
 
   const escolherCorAdmin = (corEscolhida) => {
     if (!souAdmin || fase !== 'ESCOLHA_COR') return;
+    tocarSom('inicio-partida');
     const oposta = corEscolhida === 'preto' ? 'branco' : 'preto';
     // Na 1ª partida, o admin escolhe a cor e é o primeiro a jogar
     const gradeInicial = criarTabuleiroInicial(oposta, corEscolhida);
 
     const estadoInicial = {
+      autorId: socket?.id,
       fase: 'JOGANDO',
       corAdmin: corEscolhida,
       corConvidado: oposta,
@@ -452,7 +507,7 @@ export default function DamaGame({
     };
 
     aplicarEstado(estadoInicial, false);
-    socket.emit('acao-jogo', { codigoSala, dados: estadoInicial });
+    socket?.emit('acao-jogo', { codigoSala, dados: estadoInicial });
   };
 
   const clicarCasa = (l, c) => {
@@ -476,11 +531,17 @@ export default function DamaGame({
     if (pecaClicada && pecaClicada.cor === minhaCor) {
       const temMov = legalidade.movimentosPorOrigem.has(`${l},${c}`);
       if (temMov) {
-        setSelecionada(
-          selecionada && selecionada.l === l && selecionada.c === c ? null : { l, c }
-        );
+        const desmarcando = selecionada && selecionada.l === l && selecionada.c === c;
+        if (desmarcando) {
+          tocarSom('clique');
+          setSelecionada(null);
+        } else {
+          tocarSom('selecionar', { tom: pecaClicada.dama ? 5 : 2 });
+          setSelecionada({ l, c });
+        }
       }
     } else {
+      if (selecionada) tocarSom('clique');
       setSelecionada(null);
     }
   };
@@ -565,6 +626,7 @@ export default function DamaGame({
     }
 
     const novoEstado = {
+      autorId: socket?.id,
       fase: novaFase,
       corAdmin,
       corConvidado,
@@ -578,11 +640,12 @@ export default function DamaGame({
     };
 
     aplicarEstado(novoEstado, true);
-    socket.emit('acao-jogo', { codigoSala, dados: novoEstado });
+    socket?.emit('acao-jogo', { codigoSala, dados: novoEstado });
   };
 
   const jogarNovamente = () => {
-    socket.emit('nova-rodada-dama', { codigoSala });
+    tocarSom('troca-papel');
+    socket?.emit('nova-rodada-dama', { codigoSala });
   };
 
   const pecasContagem = useMemo(() => contarPecasPorCor(grade), [grade]);
@@ -600,7 +663,7 @@ export default function DamaGame({
       : null;
 
   return (
-    <div className="min-h-screen bg-slate-900 text-white flex flex-col items-center justify-center p-4">
+    <div className="min-h-screen bg-slate-900 text-white flex flex-col items-center justify-center p-4 relative">
       <style>{`
         @keyframes damaMovePop {
           0% { transform: scale(0.82); }
@@ -631,12 +694,26 @@ export default function DamaGame({
       <button
         type="button"
         onClick={voltarHome}
-        className="absolute top-4 left-4 flex items-center gap-2 text-slate-400 hover:text-white transition cursor-pointer"
+        className="absolute top-4 left-4 flex items-center gap-2 text-slate-400 hover:text-white transition cursor-pointer z-10"
       >
         <ArrowLeft size={20} /> Sair da Sala
       </button>
 
-      <div className="bg-slate-800 p-6 sm:p-8 rounded-2xl shadow-2xl max-w-2xl w-full border border-slate-700">
+      <button
+        type="button"
+        onClick={handleAlternarSom}
+        title={mudo ? 'Ativar trilha e efeitos sonoros' : 'Silenciar jogo'}
+        className="absolute top-4 right-4 flex items-center gap-1.5 bg-slate-800 hover:bg-slate-700 border border-slate-700 px-3 py-1.5 rounded-full text-xs text-slate-300 transition cursor-pointer z-10"
+      >
+        {mudo ? (
+          <VolumeX size={16} className="text-rose-400" />
+        ) : (
+          <Volume2 size={16} className="text-emerald-400" />
+        )}
+        <span className="hidden sm:inline">{mudo ? 'Mudo' : 'Som'}</span>
+      </button>
+
+      <div className="bg-slate-800 p-6 sm:p-8 rounded-2xl shadow-2xl max-w-2xl w-full border border-slate-700 mt-8 sm:mt-4">
         {/* Cabeçalho do jogo */}
         <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
           <h1 className="text-2xl sm:text-3xl font-bold text-emerald-400 flex items-center gap-2">
@@ -649,7 +726,10 @@ export default function DamaGame({
             </span>
             <button
               type="button"
-              onClick={() => setMostrarRegra((v) => !v)}
+              onClick={() => {
+                tocarSom('clique');
+                setMostrarRegra((v) => !v);
+              }}
               className="flex items-center gap-1 bg-indigo-600/25 hover:bg-indigo-600/40 text-indigo-300 border border-indigo-500/40 px-3 py-1 rounded-full text-xs font-semibold transition cursor-pointer"
             >
               <Info size={14} /> {mostrarRegra ? 'Esconder Regra' : 'Regra Brasileira'}
@@ -748,7 +828,11 @@ export default function DamaGame({
         {/* ETAPA 2 E 3: TABULEIRO 8x8 */}
         {fase !== 'ESCOLHA_COR' && (
           <>
-            <div className="bg-slate-900 border border-slate-700 rounded-xl px-4 py-3 mb-4 flex flex-wrap items-center justify-between gap-2 text-xs sm:text-sm">
+            <div
+              className={`bg-slate-900 border rounded-xl px-4 py-3 mb-4 flex flex-wrap items-center justify-between gap-2 text-xs sm:text-sm transition-colors ${
+                meuTurno ? 'border-emerald-500/60 shadow-[0_0_15px_rgba(16,185,129,0.12)]' : 'border-slate-700'
+              }`}
+            >
               <div>
                 <span className="text-slate-400 text-[11px] block">Você</span>
                 <strong className="text-emerald-300">
@@ -780,7 +864,11 @@ export default function DamaGame({
             )}
 
             {/* Grade 8x8 */}
-            <div className="aspect-square max-w-md mx-auto bg-slate-950 p-2 rounded-xl border border-slate-700 grid grid-cols-8 grid-rows-8 gap-0.5 select-none mb-5">
+            <div
+              className={`aspect-square max-w-md mx-auto bg-slate-950 p-2 rounded-xl border grid grid-cols-8 grid-rows-8 gap-0.5 select-none mb-5 transition-shadow ${
+                meuTurno ? 'border-emerald-500/50 shadow-[0_0_25px_rgba(16,185,129,0.15)]' : 'border-slate-700'
+              }`}
+            >
               {grade.map((linha, l) =>
                 linha.map((peca, c) => {
                   const escura = eCasaEscura(l, c);
@@ -868,9 +956,9 @@ export default function DamaGame({
 
             {/* Mensagem de quem ganhou e botão de nova rodada */}
             {fase === 'FINALIZADO' && (
-              <div className="bg-slate-900 border border-emerald-500/40 rounded-xl p-4 text-center space-y-3">
+              <div className="bg-slate-900 border border-emerald-500/40 rounded-xl p-4 text-center space-y-3 shadow-[0_0_25px_rgba(16,185,129,0.18)]">
                 <div className="flex items-center justify-center gap-2 text-base font-bold text-amber-300">
-                  <Trophy size={22} className="text-amber-400 shrink-0" />
+                  <Trophy size={22} className="text-amber-400 shrink-0 animate-bounce" />
                   <span>{mensagemVencedor}</span>
                 </div>
                 {motivoFim && <p className="text-xs text-slate-400">{motivoFim}</p>}

@@ -1,4 +1,5 @@
 import React from 'react';
+import { tocarSom } from '../../utils/audio';
 
 // Todas as classes do Tailwind estão escritas por extenso para garantir
 // que o compilador gere todos os estilos corretamente.
@@ -9,6 +10,7 @@ export const TEMAS_COR_UNO = {
     texto: 'text-red-600',
     anel: 'ring-red-400 shadow-red-500/40',
     badge: 'bg-red-600 text-white border-red-300',
+    tomSom: 1,
   },
   azul: {
     nome: 'Azul',
@@ -16,6 +18,7 @@ export const TEMAS_COR_UNO = {
     texto: 'text-blue-600',
     anel: 'ring-sky-400 shadow-blue-500/40',
     badge: 'bg-blue-600 text-white border-sky-300',
+    tomSom: 3,
   },
   verde: {
     nome: 'Verde',
@@ -23,6 +26,7 @@ export const TEMAS_COR_UNO = {
     texto: 'text-green-600',
     anel: 'ring-emerald-400 shadow-emerald-500/40',
     badge: 'bg-green-600 text-white border-emerald-300',
+    tomSom: 5,
   },
   amarelo: {
     nome: 'Amarelo',
@@ -30,6 +34,7 @@ export const TEMAS_COR_UNO = {
     texto: 'text-amber-600',
     anel: 'ring-yellow-300 shadow-amber-400/40',
     badge: 'bg-amber-400 text-slate-950 border-yellow-100',
+    tomSom: 7,
   },
   preto: {
     nome: 'Coringa',
@@ -37,6 +42,7 @@ export const TEMAS_COR_UNO = {
     texto: 'text-slate-900',
     anel: 'ring-amber-300 shadow-amber-400/30',
     badge: 'bg-slate-900 text-amber-300 border-amber-300',
+    tomSom: 8,
   },
 };
 
@@ -264,11 +270,25 @@ export default function CartaUno({
   selecionada = false,
   onClick,
   disabled = false,
+  comSom = true,
   className = '',
   style,
 }) {
   const cfg = TAMANHOS_CARTA[tamanho] || TAMANHOS_CARTA.md;
   const interativo = typeof onClick === 'function' && !disabled;
+
+  const handleClick = (e) => {
+    if (disabled || typeof onClick !== 'function') return;
+    if (comSom) {
+      if (verso || !carta) {
+        tocarSom('peca-mover');
+      } else {
+        const temaSom = TEMAS_COR_UNO[carta.cor] || TEMAS_COR_UNO.preto;
+        tocarSom('selecionar', { tom: temaSom.tomSom });
+      }
+    }
+    onClick(e);
+  };
 
   // Verso da carta (monte de compras ou cartas ocultas dos oponentes)
   if (verso || !carta) {
@@ -276,13 +296,17 @@ export default function CartaUno({
     return (
       <Tag
         type={onClick ? 'button' : undefined}
-        onClick={disabled ? undefined : onClick}
+        onClick={onClick ? handleClick : undefined}
         disabled={onClick ? disabled : undefined}
         style={style}
         aria-label="Carta virada para baixo"
-        className={`relative select-none overflow-hidden border-white bg-gradient-to-br from-slate-800 via-slate-900 to-slate-950 shadow-lg flex items-center justify-center transition-transform duration-200 ${
+        className={`relative select-none overflow-hidden border-white bg-gradient-to-br from-slate-800 via-slate-900 to-slate-950 shadow-lg flex items-center justify-center transition-all duration-200 ${
           cfg.caixa
-        } ${interativo ? 'cursor-pointer hover:-translate-y-1.5 hover:shadow-xl active:scale-95' : ''} ${className}`}
+        } ${
+          interativo
+            ? 'cursor-pointer hover:-translate-y-1.5 hover:shadow-[0_10px_22px_rgba(251,191,36,0.28)] active:scale-95'
+            : ''
+        } ${className}`}
       >
         <div className="absolute inset-1 rounded-lg border border-red-500/40 pointer-events-none" />
         <div className="-rotate-[24deg] rounded-full bg-gradient-to-r from-red-600 via-red-500 to-amber-500 border-2 border-amber-200 shadow-md flex items-center justify-center">
@@ -304,7 +328,7 @@ export default function CartaUno({
   return (
     <Tag
       type={onClick ? 'button' : undefined}
-      onClick={disabled ? undefined : onClick}
+      onClick={onClick ? handleClick : undefined}
       disabled={onClick ? disabled : undefined}
       style={style}
       title={descreverCartaUno(carta)}
@@ -313,7 +337,7 @@ export default function CartaUno({
         cfg.caixa
       } ${tema.fundo} ${
         jogavel && !disabled
-          ? 'cursor-pointer ring-2 ring-white/90 hover:-translate-y-3 hover:scale-105 hover:shadow-2xl active:scale-95'
+          ? 'cursor-pointer ring-2 ring-white/95 shadow-[0_0_16px_rgba(255,255,255,0.34)] hover:-translate-y-3 hover:scale-105 hover:shadow-2xl active:scale-95'
           : interativo
           ? 'cursor-pointer hover:-translate-y-1.5 active:scale-95'
           : ''

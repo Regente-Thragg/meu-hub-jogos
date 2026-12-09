@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useState, useEffect, useMemo, useRef } from 'react';
 import {
   ArrowLeft,
   RotateCcw,
@@ -10,7 +10,10 @@ import {
   Sparkles,
   HelpCircle,
   Type,
+  Volume2,
+  VolumeX,
 } from 'lucide-react';
+import { iniciarTrilha, pararTrilha, tocarSom, alternarMudo, estaMudo } from '../../utils/audio';
 
 const ALFABETO_PADRAO = [
   'A', 'B', 'C', 'D', 'E', 'F', 'G', 'H', 'I',
@@ -193,6 +196,7 @@ export default function ForcaGame({
   const [vencedorPapel, setVencedorPapel] = useState(null); // 'admin' | 'convidado' | null
   const [motivoFim, setMotivoFim] = useState('');
   const [placar, setPlacar] = useState({ admin: 0, convidado: 0 });
+  const [mudo, setMudo] = useState(() => estaMudo());
 
   // Inputs locais
   const [textoPalavraInput, setTextoPalavraInput] = useState('');
@@ -203,12 +207,37 @@ export default function ForcaGame({
   const [animAcerto, setAnimAcerto] = useState(null); // { letra, key }
   const [animErro, setAnimErro] = useState(null); // { letra, parteNumero, key }
 
-  const souAdmin = lider ? lider === socket.id : totalJogadores === 1;
+  const jogadoresAnterioresRef = useRef(totalJogadores);
+
+  const souAdmin = lider ? lider === socket?.id : totalJogadores === 1;
   const meuPapel = souAdmin ? 'admin' : 'convidado';
   const souDesafiante = papelPalavra === meuPapel;
   const souAdivinhador = !souDesafiante;
 
   const erros = letrasErradas.length;
+
+  // Trilha sonora própria do Jogo da Forca
+  useEffect(() => {
+    iniciarTrilha('forca');
+    return () => pararTrilha();
+  }, []);
+
+  // Som discreto quando o Convidado entra na sala
+  useEffect(() => {
+    if (jogadoresAnterioresRef.current < 2 && totalJogadores >= 2) {
+      tocarSom('entrada');
+    }
+    jogadoresAnterioresRef.current = totalJogadores;
+  }, [totalJogadores]);
+
+  const handleAlternarSom = () => {
+    const novoEstadoMudo = alternarMudo();
+    setMudo(novoEstadoMudo);
+    if (!novoEstadoMudo) {
+      iniciarTrilha('forca');
+      tocarSom('clique');
+    }
+  };
 
   const dispararAnimacoes = (evento) => {
     if (!evento) return;
@@ -228,24 +257,59 @@ export default function ForcaGame({
 
   const aplicarEstado = (dados, comAnimacao = false) => {
     if (!dados) return;
-    if (dados.fase) setFase(dados.fase);
+
+    if (dados.fase) {
+      setFase((faseAnterior) => {
+        if (comAnimacao && dados.fase !== faseAnterior) {
+          if (dados.fase === 'JOGANDO' && faseAnterior === 'ESCOLHENDO_PALAVRA') {
+            tocarSom('inicio-partida');
+          } else if (dados.fase === 'FINALIZADO' && dados.vencedorPapel) {
+            tocarSom(dados.vencedorPapel === meuPapel ? 'vitoria' : 'derrota');
+          }
+        }
+        return dados.fase;
+      });
+    }
+
     if (dados.papelPalavra) setPapelPalavra(dados.papelPalavra);
     if (dados.palavraSecreta !== undefined) setPalavraSecreta(dados.palavraSecreta);
     if (Array.isArray(dados.letrasCorretas)) setLetrasCorretas(dados.letrasCorretas);
     if (Array.isArray(dados.letrasErradas)) setLetrasErradas(dados.letrasErradas);
-    if (dados.letraPendente !== undefined) setLetraPendente(dados.letraPendente);
+    if (dados.letraPendente !== undefined) {
+      setLetraPendente((pendenteAnterior) => {
+        if (comAnimacao && dados.letraPendente && dados.letraPendente !== pendenteAnterior) {
+          tocarSom('alerta');
+        }
+        return dados.letraPendente;
+      });
+    }
     if (dados.vencedorPapel !== undefined) setVencedorPapel(dados.vencedorPapel);
     if (dados.motivoFim !== undefined) setMotivoFim(dados.motivoFim);
     if (dados.placar) setPlacar(dados.placar);
     setAvisoLocal('');
 
     if (comAnimacao && dados.ultimaAnimacao) {
+      if (dados.fase !== 'FINALIZADO') {
+        if (dados.ultimaAnimacao.tipo === 'acerto') {
+          const totalCorretas = Array.isArray(dados.letrasCorretas)
+            ? dados.letrasCorretas.length
+            : 1;
+          tocarSom('acerto', { combo: totalCorretas });
+        } else if (dados.ultimaAnimacao.tipo === 'erro') {
+          tocarSom('erro');
+        }
+      }
       dispararAnimacoes(dados.ultimaAnimacao);
     }
   };
 
   useEffect(() => {
-    const aoAtualizarJogo = (dados) => aplicarEstado(dados, true);
+    if (!socket) return;
+
+    const aoAtualizarJogo = (dados) => {
+      if (dados?.autorId && dados.autorId === socket.id) return;
+      aplicarEstado(dados, true);
+    };
     const aoSincronizarForca = (dados) => aplicarEstado(dados, false);
 
     socket.on('atualizar-jogo', aoAtualizarJogo);
@@ -257,13 +321,14 @@ export default function ForcaGame({
       socket.off('atualizar-jogo', aoAtualizarJogo);
       socket.off('estado-forca', aoSincronizarForca);
     };
-  }, [socket, codigoSala]);
+  }, [socket, codigoSala, meuPapel]);
 
   // Lançar a palavra digitada para iniciar a rodada
   const confirmarPalavraSecreta = (e) => {
     if (e) e.preventDefault();
     if (!souDesafiante || fase !== 'ESCOLHENDO_PALAVRA') return;
     if (totalJogadores < 2) {
+      tocarSom('erro');
       setAvisoLocal('Aguarde o Convidado entrar na sala antes de iniciar a palavra.');
       return;
     }
@@ -271,11 +336,13 @@ export default function ForcaGame({
     const limpa = normalizarPalavraEntrada(textoPalavraInput);
     const temAlgumaLetra = [...limpa].some((c) => !ehCaractereFixo(c));
     if (!limpa || !temAlgumaLetra) {
+      tocarSom('erro');
       setAvisoLocal('Digite pelo menos uma palavra válida.');
       return;
     }
 
     const novoEstado = {
+      autorId: socket?.id,
       fase: 'JOGANDO',
       papelPalavra,
       palavraSecreta: limpa,
@@ -289,8 +356,8 @@ export default function ForcaGame({
     };
 
     setTextoPalavraInput('');
-    aplicarEstado(novoEstado, false);
-    socket.emit('acao-jogo', { codigoSala, dados: novoEstado });
+    aplicarEstado(novoEstado, true);
+    socket?.emit('acao-jogo', { codigoSala, dados: novoEstado });
   };
 
   // Adivinhador escolhe uma letra no card ou pelo campo de digitação
@@ -298,22 +365,28 @@ export default function ForcaGame({
     if (!souAdivinhador || fase !== 'JOGANDO') return;
     if (totalJogadores < 2) return;
     if (letraPendente) {
+      tocarSom('erro');
       setAvisoLocal(`Aguarde a confirmação da letra "${letraPendente}" antes de escolher outra.`);
       return;
     }
 
     const letra = (letraBruta || '').trim().toUpperCase();
     if (!letra || letra.length !== 1 || ehCaractereFixo(letra)) {
+      tocarSom('erro');
       setAvisoLocal('Escolha ou digite uma única letra válida.');
       return;
     }
 
     if (letrasCorretas.includes(letra) || letrasErradas.includes(letra)) {
+      tocarSom('erro');
       setAvisoLocal(`A letra "${letra}" já foi usada nesta rodada.`);
       return;
     }
 
+    tocarSom('selecionar', { tom: 3 });
+
     const novoEstado = {
+      autorId: socket?.id,
       fase: 'JOGANDO',
       papelPalavra,
       palavraSecreta,
@@ -328,7 +401,7 @@ export default function ForcaGame({
 
     setLetraDigitadaInput('');
     aplicarEstado(novoEstado, false);
-    socket.emit('acao-jogo', { codigoSala, dados: novoEstado });
+    socket?.emit('acao-jogo', { codigoSala, dados: novoEstado });
   };
 
   const aoSubmeterCampoLetra = (e) => {
@@ -342,6 +415,7 @@ export default function ForcaGame({
 
     const ocorrencias = contarOcorrenciasLetra(palavraSecreta, letraPendente);
     if (ocorrencias === 0) {
+      tocarSom('erro');
       setAvisoLocal(
         `A letra "${letraPendente}" não aparece na sua palavra secreta. Clique em Recusar.`
       );
@@ -358,6 +432,7 @@ export default function ForcaGame({
     }
 
     const novoEstado = {
+      autorId: socket?.id,
       fase: venceuAdivinhador ? 'FINALIZADO' : 'JOGANDO',
       papelPalavra,
       palavraSecreta,
@@ -376,7 +451,7 @@ export default function ForcaGame({
     };
 
     aplicarEstado(novoEstado, true);
-    socket.emit('acao-jogo', { codigoSala, dados: novoEstado });
+    socket?.emit('acao-jogo', { codigoSala, dados: novoEstado });
   };
 
   // Quem criou a palavra recusa a letra (adiciona parte ao boneco)
@@ -385,6 +460,7 @@ export default function ForcaGame({
 
     const ocorrencias = contarOcorrenciasLetra(palavraSecreta, letraPendente);
     if (ocorrencias > 0) {
+      tocarSom('erro');
       setAvisoLocal(
         `Atenção: a letra "${letraPendente}" está na sua palavra (${ocorrencias}x)! Clique em Confirmar.`
       );
@@ -401,6 +477,7 @@ export default function ForcaGame({
     }
 
     const novoEstado = {
+      autorId: socket?.id,
       fase: enforcou ? 'FINALIZADO' : 'JOGANDO',
       papelPalavra,
       palavraSecreta,
@@ -422,11 +499,12 @@ export default function ForcaGame({
     };
 
     aplicarEstado(novoEstado, true);
-    socket.emit('acao-jogo', { codigoSala, dados: novoEstado });
+    socket?.emit('acao-jogo', { codigoSala, dados: novoEstado });
   };
 
   const jogarNovamente = () => {
-    socket.emit('nova-rodada-forca', { codigoSala });
+    tocarSom('troca-papel');
+    socket?.emit('nova-rodada-forca', { codigoSala });
   };
 
   // Quebra a palavra/frase em palavras para renderizar '_' por letra e respeitar espaços
@@ -449,8 +527,14 @@ export default function ForcaGame({
       ? 'O Convidado venceu a partida!'
       : null;
 
+  const minhaAcaoAgora =
+    totalJogadores >= 2 &&
+    ((fase === 'ESCOLHENDO_PALAVRA' && souDesafiante) ||
+      (fase === 'JOGANDO' && souDesafiante && Boolean(letraPendente)) ||
+      (fase === 'JOGANDO' && souAdivinhador && !letraPendente));
+
   return (
-    <div className="min-h-screen bg-slate-900 text-white flex flex-col items-center justify-center p-4">
+    <div className="min-h-screen bg-slate-900 text-white flex flex-col items-center justify-center p-4 relative">
       <style>{`
         @keyframes forcaParteSurge {
           0% { opacity: 0; transform: scale(0.65); }
@@ -484,12 +568,26 @@ export default function ForcaGame({
       <button
         type="button"
         onClick={voltarHome}
-        className="absolute top-4 left-4 flex items-center gap-2 text-slate-400 hover:text-white transition cursor-pointer"
+        className="absolute top-4 left-4 flex items-center gap-2 text-slate-400 hover:text-white transition cursor-pointer z-10"
       >
         <ArrowLeft size={20} /> Sair da Sala
       </button>
 
-      <div className="bg-slate-800 p-6 sm:p-8 rounded-2xl shadow-2xl max-w-2xl w-full border border-slate-700">
+      <button
+        type="button"
+        onClick={handleAlternarSom}
+        title={mudo ? 'Ativar trilha e efeitos sonoros' : 'Silenciar jogo'}
+        className="absolute top-4 right-4 flex items-center gap-1.5 bg-slate-800 hover:bg-slate-700 border border-slate-700 px-3 py-1.5 rounded-full text-xs text-slate-300 transition cursor-pointer z-10"
+      >
+        {mudo ? (
+          <VolumeX size={16} className="text-rose-400" />
+        ) : (
+          <Volume2 size={16} className="text-emerald-400" />
+        )}
+        <span className="hidden sm:inline">{mudo ? 'Mudo' : 'Som'}</span>
+      </button>
+
+      <div className="bg-slate-800 p-6 sm:p-8 rounded-2xl shadow-2xl max-w-2xl w-full border border-slate-700 mt-8 sm:mt-4">
         {/* Cabeçalho */}
         <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
           <h1 className="text-2xl sm:text-3xl font-bold text-emerald-400 flex items-center gap-2">
@@ -528,7 +626,13 @@ export default function ForcaGame({
         </div>
 
         {/* Barra de papel na rodada */}
-        <div className="bg-slate-900 border border-slate-700 rounded-xl px-4 py-3 mb-5 flex flex-wrap items-center justify-between gap-2 text-xs sm:text-sm">
+        <div
+          className={`bg-slate-900 border rounded-xl px-4 py-3 mb-5 flex flex-wrap items-center justify-between gap-2 text-xs sm:text-sm transition-colors ${
+            minhaAcaoAgora
+              ? 'border-emerald-500/60 shadow-[0_0_15px_rgba(16,185,129,0.12)]'
+              : 'border-slate-700'
+          }`}
+        >
           <div>
             <span className="text-slate-400 text-[11px] block">Você é</span>
             <strong className="text-emerald-300">
@@ -755,7 +859,11 @@ export default function ForcaGame({
 
             {/* PAINEL DE CONFIRMAÇÃO PARA QUEM CRIOU A PALAVRA */}
             {fase === 'JOGANDO' && souDesafiante && (
-              <div className="bg-slate-900 border border-slate-700 rounded-2xl p-5 text-center">
+              <div
+                className={`bg-slate-900 border rounded-2xl p-5 text-center transition-colors ${
+                  letraPendente ? 'border-amber-400/60' : 'border-slate-700'
+                }`}
+              >
                 {letraPendente ? (
                   <div className="space-y-4">
                     <div className="inline-flex items-center gap-1.5 text-amber-300 text-xs font-bold uppercase tracking-wider">
@@ -797,7 +905,11 @@ export default function ForcaGame({
 
             {/* CARD DO ALFABETO BRASILEIRO + CAMPO DE DIGITAÇÃO PARA O ADIVINHADOR */}
             {fase === 'JOGANDO' && souAdivinhador && (
-              <div className="bg-slate-900 border border-slate-700 rounded-2xl p-4 sm:p-5 space-y-4">
+              <div
+                className={`bg-slate-900 border rounded-2xl p-4 sm:p-5 space-y-4 transition-colors ${
+                  !letraPendente ? 'border-emerald-500/40' : 'border-slate-700'
+                }`}
+              >
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <span className="text-xs font-bold text-emerald-300 uppercase tracking-wider">
                     Alfabeto Brasileiro (clique ou digite uma letra)
@@ -870,9 +982,9 @@ export default function ForcaGame({
 
             {/* BANNER DE VITÓRIA E BOTÃO DE NOVA PARTIDA */}
             {fase === 'FINALIZADO' && (
-              <div className="bg-slate-900 border border-emerald-500/40 rounded-xl p-4 text-center space-y-3">
+              <div className="bg-slate-900 border border-emerald-500/40 rounded-xl p-4 text-center space-y-3 shadow-[0_0_25px_rgba(16,185,129,0.18)]">
                 <div className="flex items-center justify-center gap-2 text-base font-bold text-amber-300">
-                  <Trophy size={22} className="text-amber-400 shrink-0" />
+                  <Trophy size={22} className="text-amber-400 shrink-0 animate-bounce" />
                   <span>{mensagemVencedor}</span>
                 </div>
                 {motivoFim && <p className="text-xs text-slate-300">{motivoFim}</p>}

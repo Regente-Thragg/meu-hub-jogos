@@ -12,7 +12,10 @@ import {
   Skull,
   Zap,
   CheckCircle2,
+  Volume2,
+  VolumeX,
 } from 'lucide-react';
+import { iniciarTrilha, pararTrilha, tocarSom, alternarMudo, estaMudo } from '../../utils/audio';
 
 // =====================================================================
 // CONFIGURAÇÕES DA ARENA E JOGABILIDADE
@@ -317,6 +320,16 @@ function desenharMinhocaECaminhoFruta(ctx, cobra, fruta, agoraMs) {
     }
   };
 
+  // Aura brilhante quando o Turbo está ativo
+  if (cobra.turbo) {
+    ctx.save();
+    tracarCaminhoCompleto();
+    ctx.strokeStyle = 'rgba(250, 204, 21, 0.35)';
+    ctx.lineWidth = largura + 12;
+    ctx.stroke();
+    ctx.restore();
+  }
+
   // 1. Sombra suave sob a minhoca e seu caminho
   ctx.save();
   ctx.translate(0, 5);
@@ -454,7 +467,7 @@ function desenharMinhocaECaminhoFruta(ctx, cobra, fruta, agoraMs) {
 
   ctx.restore();
 
-  // 7. Plaquinha com o nome (Player00, Player01...) e vidas acima da cabeça
+  // 7. Plaquinha com o nome (Player00, Player01...) acima da cabeça
   ctx.save();
   ctx.font = 'bold 13px system-ui, -apple-system, sans-serif';
   ctx.textAlign = 'center';
@@ -496,6 +509,8 @@ export default function MinhocaGame({
   const [vencedorInfo, setVencedorInfo] = useState(null); // { id, tag, frutaId, abates }
   const [placar, setPlacar] = useState({}); // { [tag]: vitorias }
   const [avisoLocal, setAvisoLocal] = useState('');
+  const [mudo, setMudo] = useState(() => estaMudo());
+  const [turboAtivoUI, setTurboAtivoUI] = useState(false);
 
   // Feedback animado ao devorar alguém ou ser devorado
   const [bannerCombate, setBannerCombate] = useState(null); // { tipo: 'devorou' | 'devorado', texto, key }
@@ -503,19 +518,76 @@ export default function MinhocaGame({
   // Câmera no modo espectador
   const [espectadorAlvoId, setEspectadorAlvoId] = useState(null);
 
-  const souAdmin = lider ? lider === socket.id : totalJogadores === 1;
+  const souAdmin = lider ? lider === socket?.id : totalJogadores === 1;
+  const totalParticipantes = Math.max(totalJogadores, jogadores.length);
 
   // Refs de alta frequência para 60 FPS sem re-renderizar o React a cada frame
   const canvasRef = useRef(null);
   const cobrasRef = useRef({}); // { [id]: { id, tag, frutaId, vidas, pontos, abates, ativoNaPartida, angulo, anguloAlvo, trilha, invulneravelAte, turbo } }
   const orbesRef = useRef([]);
   const particulasRef = useRef([]);
+  const ondasChoqueRef = useRef([]);
   const anguloAlvoLocalRef = useRef(0);
   const turboLocalRef = useRef(false);
+  const ultimoSomTurboRef = useRef(0);
   const ultimoEnvioRedeRef = useRef(0);
   const cooldownColisaoRef = useRef(0);
+  const participantesAnterioresRef = useRef(0);
   const faseRef = useRef(fase);
   faseRef.current = fase;
+
+  // Trilha sonora própria da Batalha das Minhocas Frutíferas
+  useEffect(() => {
+    iniciarTrilha('minhoca');
+    return () => pararTrilha();
+  }, []);
+
+  // Som discreto quando um novo jogador entra na sala
+  useEffect(() => {
+    if (
+      participantesAnterioresRef.current > 0 &&
+      totalParticipantes > participantesAnterioresRef.current
+    ) {
+      tocarSom('entrada');
+    }
+    participantesAnterioresRef.current = totalParticipantes;
+  }, [totalParticipantes]);
+
+  const handleAlternarSom = () => {
+    const novoEstadoMudo = alternarMudo();
+    setMudo(novoEstadoMudo);
+    if (!novoEstadoMudo) {
+      iniciarTrilha('minhoca');
+      tocarSom('clique');
+    }
+  };
+
+  const ativarTurboLocal = () => {
+    if (!turboLocalRef.current) {
+      turboLocalRef.current = true;
+      setTurboAtivoUI(true);
+      const minha = cobrasRef.current[socket?.id];
+      const agora = Date.now();
+      if (
+        faseRef.current === 'JOGANDO' &&
+        minha &&
+        minha.ativoNaPartida &&
+        minha.vidas > 0 &&
+        (minha.pontos || 0) > 4 &&
+        agora - ultimoSomTurboRef.current > 450
+      ) {
+        ultimoSomTurboRef.current = agora;
+        tocarSom('peca-mover');
+      }
+    }
+  };
+
+  const desativarTurboLocal = () => {
+    if (turboLocalRef.current) {
+      turboLocalRef.current = false;
+      setTurboAtivoUI(false);
+    }
+  };
 
   const dispararAnimacaoCombate = (tipo, texto) => {
     setBannerCombate({ tipo, texto, key: Date.now() + Math.random() });
@@ -541,12 +613,32 @@ export default function MinhocaGame({
         vidaMax: 1,
       });
     }
+    ondasChoqueRef.current.push({
+      x,
+      y,
+      raio: 16,
+      raioMax: 135,
+      cor: fruta.centro,
+      vida: 0.55,
+    });
   };
 
   const aplicarEstadoServidor = (dados) => {
     if (!dados) return;
 
-    if (dados.fase) setFase(dados.fase);
+    if (dados.fase) {
+      setFase((faseAnterior) => {
+        if (dados.fase !== faseAnterior) {
+          if (dados.fase === 'JOGANDO' && faseAnterior === 'ESCOLHENDO_FRUTA') {
+            tocarSom('inicio-partida');
+          } else if (dados.fase === 'FINALIZADO' && dados.vencedorInfo) {
+            tocarSom(dados.vencedorInfo.id === socket?.id ? 'vitoria' : 'derrota');
+          }
+        }
+        return dados.fase;
+      });
+    }
+
     if (Array.isArray(dados.jogadores)) {
       setJogadores(dados.jogadores);
 
@@ -574,7 +666,7 @@ export default function MinhocaGame({
             invulneravelAte: Date.now() + 2200,
             turbo: false,
           };
-          if (j.id === socket.id) {
+          if (j.id === socket?.id) {
             anguloAlvoLocalRef.current = spawn.angulo;
           }
         } else {
@@ -587,7 +679,7 @@ export default function MinhocaGame({
           existente.eliminadoOrdem = j.eliminadoOrdem ?? existente.eliminadoOrdem;
           existente.ausente = Boolean(j.ausente);
 
-          if (Array.isArray(j.trilha) && j.trilha.length > 0 && j.id !== socket.id) {
+          if (Array.isArray(j.trilha) && j.trilha.length > 0 && j.id !== socket?.id) {
             existente.trilha = j.trilha;
             existente.angulo = j.angulo ?? existente.angulo;
           }
@@ -611,6 +703,8 @@ export default function MinhocaGame({
   };
 
   useEffect(() => {
+    if (!socket) return;
+
     const aoAtualizarJogo = (dados) => aplicarEstadoServidor(dados);
     const aoEstadoMinhoca = (dados) => aplicarEstadoServidor(dados);
 
@@ -638,12 +732,14 @@ export default function MinhocaGame({
       }
 
       if (evento.vitimaId === socket.id) {
+        tocarSom(evento.vidasRestantes > 0 ? 'erro' : 'alerta');
         const msg =
           evento.vidasRestantes > 0
             ? `Você foi devorado${evento.predadorTag ? ` por ${evento.predadorTag}` : ''}! Restam ${evento.vidasRestantes} ${evento.vidasRestantes === 1 ? 'vida' : 'vidas'}.`
             : `Você perdeu todas as 5 vidas${evento.predadorTag ? ` para ${evento.predadorTag}` : ''}! Agora você é Espectador.`;
         dispararAnimacaoCombate('devorado', msg);
       } else if (evento.predadorId === socket.id) {
+        tocarSom('acerto', { combo: 6 });
         const ganho = BONUS_ABATE + Math.floor((evento.pontosVitima || 0) * FRACAO_PONTOS_DEVORADOS);
         const minha = cobrasRef.current[socket.id];
         if (minha) minha.pontos = (minha.pontos || 0) + ganho;
@@ -651,6 +747,8 @@ export default function MinhocaGame({
           'devorou',
           `Você devorou ${evento.vitimaTag}! (+1 abate, +${ganho} pontos e cresceu!)`
         );
+      } else if (evento.vidasRestantes === 0) {
+        tocarSom('alerta');
       }
     };
 
@@ -702,7 +800,7 @@ export default function MinhocaGame({
       ultimoTs = agoraPerf;
       const agoraMs = Date.now();
 
-      const minhaCobra = cobrasRef.current[socket.id];
+      const minhaCobra = cobrasRef.current[socket?.id];
       const estouVivo =
         faseRef.current === 'JOGANDO' &&
         minhaCobra &&
@@ -765,14 +863,17 @@ export default function MinhocaGame({
           const orbe = orbesRef.current[i];
           const distOrbe = Math.hypot(nx - orbe.x, ny - orbe.y);
           if (distOrbe <= meuRaio + 14) {
-            minhaCobra.pontos = (minhaCobra.pontos || 0) + (orbe.valor || 1);
+            const ganhoOrbe = orbe.valor || 1;
+            minhaCobra.pontos = (minhaCobra.pontos || 0) + ganhoOrbe;
+            tocarSom('acerto', { combo: ganhoOrbe > 1 ? 4 : 1 });
+
             const reposicao = gerarOrbeAleatorio(`orbe-${Date.now()}-${Math.random()}`);
             const listaAtualizada = [...orbesRef.current];
             listaAtualizada[i] = reposicao;
             orbesRef.current = listaAtualizada;
             setOrbes(listaAtualizada);
 
-            socket.emit('minhoca-comeu-orbe', {
+            socket?.emit('minhoca-comeu-orbe', {
               codigoSala,
               orbeRemovidoId: orbe.id,
               novoOrbe: reposicao,
@@ -795,7 +896,7 @@ export default function MinhocaGame({
             bateu = true;
           } else {
             for (const outra of Object.values(cobrasRef.current)) {
-              if (outra.id === socket.id) continue;
+              if (outra.id === socket?.id) continue;
               if (!outra.ativoNaPartida || outra.vidas <= 0) continue;
               if (!outra.trilha || outra.trilha.length === 0) continue;
               if (outra.ausente) continue; // aba oculta: minhoca fantasma, não machuca ninguém
@@ -833,6 +934,7 @@ export default function MinhocaGame({
 
           if (bateu) {
             cooldownColisaoRef.current = agoraMs;
+            tocarSom('erro');
             const novasVidas = Math.max(0, (minhaCobra.vidas || VIDAS_INICIAIS) - 1);
             criarExplosaoParticulas(nx, ny, minhaCobra.frutaId, 32);
 
@@ -841,7 +943,7 @@ export default function MinhocaGame({
 
             if (novasVidas > 0) {
               // Recomeça pequena com proteção temporária
-              const idxMeu = jogadores.findIndex((j) => j.id === socket.id);
+              const idxMeu = jogadores.findIndex((j) => j.id === socket?.id);
               const novoSpawn = pontoSeguroSpawn(Math.max(0, idxMeu));
               minhaCobra.angulo = novoSpawn.angulo;
               anguloAlvoLocalRef.current = novoSpawn.angulo;
@@ -858,7 +960,7 @@ export default function MinhocaGame({
               minhaCobra.trilha = [];
             }
 
-            socket.emit('minhoca-perdeu-vida', {
+            socket?.emit('minhoca-perdeu-vida', {
               codigoSala,
               predadorId,
               predadorTag,
@@ -872,7 +974,7 @@ export default function MinhocaGame({
         // 4. Envia posição atualizada para os demais jogadores (~22x por segundo)
         if (agoraMs - ultimoEnvioRedeRef.current > 45) {
           ultimoEnvioRedeRef.current = agoraMs;
-          socket.emit('minhoca-movimento', {
+          socket?.emit('minhoca-movimento', {
             codigoSala,
             id: socket.id,
             angulo: minhaCobra.angulo,
@@ -884,7 +986,7 @@ export default function MinhocaGame({
         }
       }
 
-      // 5. Atualiza partículas de explosão
+      // 5. Atualiza partículas de explosão e ondas de choque
       particulasRef.current = particulasRef.current
         .map((p) => ({
           ...p,
@@ -895,6 +997,14 @@ export default function MinhocaGame({
           vida: p.vida - dt,
         }))
         .filter((p) => p.vida > 0);
+
+      ondasChoqueRef.current = ondasChoqueRef.current
+        .map((o) => ({
+          ...o,
+          raio: o.raio + (o.raioMax - o.raio) * Math.min(1, dt * 8),
+          vida: o.vida - dt,
+        }))
+        .filter((o) => o.vida > 0);
 
       // 6. Renderiza o campo de batalha no Canvas
       const canvas = canvasRef.current;
@@ -973,14 +1083,30 @@ export default function MinhocaGame({
           ctx.arc(orbe.x, orbe.y, rOrbe, 0, Math.PI * 2);
           ctx.fill();
 
-          ctx.strokeStyle = '#ffffff';
-          ctx.lineWidth = 1.5;
+          ctx.strokeStyle = orbe.valor > 1 ? '#fde047' : '#ffffff';
+          ctx.lineWidth = orbe.valor > 1 ? 2.2 : 1.5;
           ctx.stroke();
         }
 
         // Desenha todas as minhocas vivas e seus caminhos com textura de fruta
         for (const cobra of cobrasVivas) {
           const fruta = obterFruta(cobra.frutaId);
+
+          // Emite faíscas na cauda durante o turbo
+          if (cobra.turbo && cobra.trilha?.length > 1 && Math.random() < 0.45) {
+            const cauda = cobra.trilha[cobra.trilha.length - 1];
+            particulasRef.current.push({
+              x: cauda.x + (Math.random() - 0.5) * 10,
+              y: cauda.y + (Math.random() - 0.5) * 10,
+              vx: (Math.random() - 0.5) * 45,
+              vy: (Math.random() - 0.5) * 45,
+              raio: 3 + Math.random() * 3,
+              cor: fruta.meio,
+              vida: 0.35,
+              vidaMax: 0.35,
+            });
+          }
+
           if (cobra.ausente) {
             ctx.save();
             ctx.globalAlpha = 0.3;
@@ -992,12 +1118,28 @@ export default function MinhocaGame({
               ctx.font = 'bold 12px system-ui, -apple-system, sans-serif';
               ctx.textAlign = 'center';
               ctx.fillStyle = '#fbbf24';
-              ctx.fillText('💤 fora da tela', cab.x, cab.y - calcularRaioMinhoca(cobra.pontos || 0) - 40);
+              ctx.fillText(
+                '💤 fora da tela',
+                cab.x,
+                cab.y - calcularRaioMinhoca(cobra.pontos || 0) - 40
+              );
               ctx.restore();
             }
           } else {
             desenharMinhocaECaminhoFruta(ctx, cobra, fruta, agoraMs);
           }
+        }
+
+        // Desenha ondas de choque nas colisões
+        for (const o of ondasChoqueRef.current) {
+          ctx.save();
+          ctx.globalAlpha = Math.max(0, o.vida * 1.4);
+          ctx.strokeStyle = o.cor;
+          ctx.lineWidth = 4;
+          ctx.beginPath();
+          ctx.arc(o.x, o.y, o.raio, 0, Math.PI * 2);
+          ctx.stroke();
+          ctx.restore();
         }
 
         // Desenha partículas de explosão ao devorar/morrer
@@ -1049,12 +1191,12 @@ export default function MinhocaGame({
           ctx.arc(
             miniX + cab.x * escala,
             miniY + cab.y * escala,
-            cobra.id === socket.id ? 4.5 : 3.5,
+            cobra.id === socket?.id ? 4.5 : 3.5,
             0,
             Math.PI * 2
           );
           ctx.fill();
-          if (cobra.id === socket.id) {
+          if (cobra.id === socket?.id) {
             ctx.strokeStyle = '#ffffff';
             ctx.lineWidth = 1.5;
             ctx.stroke();
@@ -1079,8 +1221,8 @@ export default function MinhocaGame({
 
     const avisarVisibilidade = () => {
       const oculto = document.hidden;
-      socket.emit('minhoca-ausencia', { codigoSala, ausente: oculto });
-      const minha = cobrasRef.current[socket.id];
+      socket?.emit('minhoca-ausencia', { codigoSala, ausente: oculto });
+      const minha = cobrasRef.current[socket?.id];
       if (!oculto && minha) {
         minha.invulneravelAte = Math.max(minha.invulneravelAte || 0, Date.now() + 1500);
       }
@@ -1090,7 +1232,7 @@ export default function MinhocaGame({
     document.addEventListener('visibilitychange', avisarVisibilidade);
     return () => {
       document.removeEventListener('visibilitychange', avisarVisibilidade);
-      socket.emit('minhoca-ausencia', { codigoSala, ausente: false });
+      socket?.emit('minhoca-ausencia', { codigoSala, ausente: false });
     };
   }, [fase, socket, codigoSala]);
 
@@ -1112,10 +1254,10 @@ export default function MinhocaGame({
 
   useEffect(() => {
     const aoTeclaBaixo = (e) => {
-      if (e.code === 'Space') turboLocalRef.current = true;
+      if (e.code === 'Space') ativarTurboLocal();
     };
     const aoTeclaCima = (e) => {
-      if (e.code === 'Space') turboLocalRef.current = false;
+      if (e.code === 'Space') desativarTurboLocal();
     };
     window.addEventListener('keydown', aoTeclaBaixo);
     window.addEventListener('keyup', aoTeclaCima);
@@ -1123,32 +1265,36 @@ export default function MinhocaGame({
       window.removeEventListener('keydown', aoTeclaBaixo);
       window.removeEventListener('keyup', aoTeclaCima);
     };
-  }, []);
+  }, [socket]);
 
   // =====================================================================
   // AÇÕES DO LOBBY (ESCOLHA DAS 16 FRUTAS E INÍCIO PELO ADMIN)
   // =====================================================================
-  const selecionarMinhaFruta = (frutaId) => {
+  const selecionarMinhaFruta = (frutaId, idxFruta = 0) => {
     const jaUsadaPorOutro = jogadores.some(
-      (j) => j.id !== socket.id && j.frutaId === frutaId
+      (j) => j.id !== socket?.id && j.frutaId === frutaId
     );
     if (jaUsadaPorOutro) {
+      tocarSom('erro');
       setAvisoLocal('Essa fruta já foi escolhida por outro jogador! Selecione outra.');
       return;
     }
+    tocarSom('selecionar', { tom: (idxFruta % 8) + 1 });
     setAvisoLocal('');
-    socket.emit('escolher-fruta-minhoca', { codigoSala, frutaId });
+    socket?.emit('escolher-fruta-minhoca', { codigoSala, frutaId });
   };
 
   const iniciarPartidaAdmin = () => {
     if (!souAdmin) return;
     const totalNaSala = Math.max(totalJogadores, jogadores.length);
     if (totalNaSala < 2) {
+      tocarSom('erro');
       setAvisoLocal('São necessários pelo menos 2 jogadores na sala para iniciar.');
       return;
     }
     const todosEscolheram = jogadores.every((j) => Boolean(j.frutaId));
     if (!todosEscolheram) {
+      tocarSom('erro');
       setAvisoLocal('Aguarde todos os jogadores escolherem uma fruta antes de iniciar!');
       return;
     }
@@ -1157,7 +1303,7 @@ export default function MinhocaGame({
       gerarOrbeAleatorio(`orbe-init-${i}`)
     );
 
-    socket.emit('iniciar-minhoca', {
+    socket?.emit('iniciar-minhoca', {
       codigoSala,
       orbes: orbesIniciais,
     });
@@ -1165,15 +1311,16 @@ export default function MinhocaGame({
 
   const novaRodadaAdmin = () => {
     if (!souAdmin) return;
-    socket.emit('nova-rodada-minhoca', { codigoSala });
+    tocarSom('troca-papel');
+    socket?.emit('nova-rodada-minhoca', { codigoSala });
   };
 
   // =====================================================================
   // DADOS DERIVADOS PARA HUD E TABELA DE CLASSIFICAÇÃO (1º AO 8º)
   // =====================================================================
   const meuJogador = useMemo(
-    () => jogadores.find((j) => j.id === socket.id) || null,
-    [jogadores, socket.id]
+    () => jogadores.find((j) => j.id === socket?.id) || null,
+    [jogadores, socket?.id]
   );
 
   const frutasOcupadasMap = useMemo(() => {
@@ -1220,10 +1367,8 @@ export default function MinhocaGame({
     }));
   }, [jogadores]);
 
-  const totalParticipantes = Math.max(totalJogadores, jogadores.length);
-
   return (
-    <div className="min-h-screen bg-slate-900 text-white flex flex-col items-center justify-center p-4">
+    <div className="min-h-screen bg-slate-900 text-white flex flex-col items-center justify-center p-4 relative">
       <style>{`
         @keyframes minhocaBannerPop {
           0% { transform: scale(0.86); opacity: 0; }
@@ -1248,12 +1393,26 @@ export default function MinhocaGame({
       <button
         type="button"
         onClick={voltarHome}
-        className="absolute top-4 left-4 flex items-center gap-2 text-slate-400 hover:text-white transition cursor-pointer"
+        className="absolute top-4 left-4 flex items-center gap-2 text-slate-400 hover:text-white transition cursor-pointer z-10"
       >
         <ArrowLeft size={20} /> Sair da Sala
       </button>
 
-      <div className="bg-slate-800 p-5 sm:p-7 rounded-2xl shadow-2xl max-w-6xl w-full border border-slate-700">
+      <button
+        type="button"
+        onClick={handleAlternarSom}
+        title={mudo ? 'Ativar trilha e efeitos sonoros' : 'Silenciar jogo'}
+        className="absolute top-4 right-4 flex items-center gap-1.5 bg-slate-800 hover:bg-slate-700 border border-slate-700 px-3 py-1.5 rounded-full text-xs text-slate-300 transition cursor-pointer z-10"
+      >
+        {mudo ? (
+          <VolumeX size={16} className="text-rose-400" />
+        ) : (
+          <Volume2 size={16} className="text-emerald-400" />
+        )}
+        <span className="hidden sm:inline">{mudo ? 'Mudo' : 'Som'}</span>
+      </button>
+
+      <div className="bg-slate-800 p-5 sm:p-7 rounded-2xl shadow-2xl max-w-6xl w-full border border-slate-700 mt-8 sm:mt-4">
         {/* Cabeçalho */}
         <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
           <h1 className="text-2xl sm:text-3xl font-bold text-emerald-400 flex items-center gap-2">
@@ -1300,16 +1459,16 @@ export default function MinhocaGame({
 
             {/* Grade das 16 Frutas com prévia visual do caminho */}
             <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
-              {FRUTAS_MINHOCA.map((fruta) => {
+              {FRUTAS_MINHOCA.map((fruta, idxFruta) => {
                 const dono = frutasOcupadasMap[fruta.id];
-                const minhaEscolha = dono?.id === socket.id;
+                const minhaEscolha = dono?.id === socket?.id;
                 const ocupadaPorOutro = Boolean(dono) && !minhaEscolha;
 
                 return (
                   <button
                     key={fruta.id}
                     type="button"
-                    onClick={() => selecionarMinhaFruta(fruta.id)}
+                    onClick={() => selecionarMinhaFruta(fruta.id, idxFruta)}
                     disabled={ocupadaPorOutro}
                     className={`rounded-2xl p-3 border text-left transition flex flex-col justify-between gap-2.5 ${
                       minhaEscolha
@@ -1429,9 +1588,9 @@ export default function MinhocaGame({
           <div className="space-y-4">
             {/* Banner de Vitória quando resta apenas 1 jogador */}
             {fase === 'FINALIZADO' && vencedorInfo && (
-              <div className="bg-slate-900 border-2 border-amber-400/70 rounded-2xl p-4 text-center space-y-2.5 shadow-lg">
+              <div className="bg-slate-900 border-2 border-amber-400/70 rounded-2xl p-4 text-center space-y-2.5 shadow-[0_0_25px_rgba(16,185,129,0.18)]">
                 <div className="flex items-center justify-center gap-2 text-base sm:text-xl font-extrabold text-amber-300">
-                  <Trophy size={26} className="text-amber-400 shrink-0" />
+                  <Trophy size={26} className="text-amber-400 shrink-0 animate-bounce" />
                   <span>
                     {obterFruta(vencedorInfo.frutaId).emoji} {vencedorInfo.tag} foi o último
                     sobrevivente e venceu a partida!
@@ -1489,6 +1648,11 @@ export default function MinhocaGame({
               </div>
 
               <div className="flex items-center gap-3 text-slate-300">
+                {turboAtivoUI && !souEspectador && (
+                  <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-amber-500/20 border border-amber-400/60 text-amber-300 font-bold text-[10px] animate-pulse">
+                    <Zap size={12} /> TURBO
+                  </span>
+                )}
                 <span className="inline-flex items-center gap-1 text-[11px] text-amber-300">
                   <Zap size={14} /> Mova com Mouse, Trackpad ou Toque (Segure para Turbo)
                 </span>
@@ -1510,7 +1674,10 @@ export default function MinhocaGame({
                       <button
                         key={v.id}
                         type="button"
-                        onClick={() => setEspectadorAlvoId(v.id)}
+                        onClick={() => {
+                          tocarSom('clique');
+                          setEspectadorAlvoId(v.id);
+                        }}
                         className={`px-2.5 py-1 rounded-lg font-mono text-[11px] cursor-pointer transition ${
                           espectadorAlvoId === v.id
                             ? 'bg-indigo-600 text-white'
@@ -1537,14 +1704,10 @@ export default function MinhocaGame({
                     onPointerMove={(e) => atualizarDirecaoPeloPonteiro(e.clientX, e.clientY)}
                     onPointerDown={(e) => {
                       atualizarDirecaoPeloPonteiro(e.clientX, e.clientY);
-                      turboLocalRef.current = true;
+                      ativarTurboLocal();
                     }}
-                    onPointerUp={() => {
-                      turboLocalRef.current = false;
-                    }}
-                    onPointerLeave={() => {
-                      turboLocalRef.current = false;
-                    }}
+                    onPointerUp={desativarTurboLocal}
+                    onPointerLeave={desativarTurboLocal}
                     onTouchStart={(e) => {
                       if (e.touches[0]) {
                         atualizarDirecaoPeloPonteiro(
@@ -1552,7 +1715,7 @@ export default function MinhocaGame({
                           e.touches[0].clientY
                         );
                       }
-                      turboLocalRef.current = true;
+                      ativarTurboLocal();
                     }}
                     onTouchMove={(e) => {
                       if (e.touches[0]) {
@@ -1562,9 +1725,7 @@ export default function MinhocaGame({
                         );
                       }
                     }}
-                    onTouchEnd={() => {
-                      turboLocalRef.current = false;
-                    }}
+                    onTouchEnd={desativarTurboLocal}
                     className="w-full h-full block cursor-crosshair"
                   />
                 </div>
@@ -1590,7 +1751,7 @@ export default function MinhocaGame({
                       <div
                         key={item.id}
                         className={`py-2.5 px-2.5 flex items-center justify-between gap-2 ${
-                          item.id === socket.id ? 'bg-slate-800/80 rounded-xl' : ''
+                          item.id === socket?.id ? 'bg-slate-800/80 rounded-xl' : ''
                         } ${!vivo ? 'opacity-65' : ''}`}
                       >
                         <div className="flex items-center gap-2.5 min-w-0">
@@ -1610,7 +1771,7 @@ export default function MinhocaGame({
                             <div className="font-mono font-bold text-slate-100 flex items-center gap-1 truncate">
                               <span>{fruta.emoji}</span>
                               <span>{item.tag}</span>
-                              {item.id === socket.id && (
+                              {item.id === socket?.id && (
                                 <span className="text-[10px] text-emerald-400">(Você)</span>
                               )}
                             </div>

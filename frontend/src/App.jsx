@@ -1,11 +1,26 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { Volume2, VolumeX } from 'lucide-react';
 import { socket } from './services/socket';
 import { JOGOS } from './games/catalogo';
 import ToastContainer from './components/Toast';
 import MenuJogos from './components/MenuJogos';
+import {
+  iniciarTrilha,
+  pararTrilha,
+  tocarSom,
+  alternarMudo,
+  estaMudo,
+} from './utils/audio';
 
 // Sala atual guardada na aba, para retomar depois de recarregar ou reconectar
 const CHAVE_SESSAO = 'hub:sala';
+
+const ehJogoSolo = (idJogo) => {
+  if (!idJogo) return false;
+  if (idJogo === 'quebra-cabeca') return true;
+  const item = JOGOS.find((j) => j.id === idJogo);
+  return Boolean(item?.solo);
+};
 
 const lerSessao = () => {
   try {
@@ -15,10 +30,18 @@ const lerSessao = () => {
   }
 };
 const salvarSessao = (dados) => {
-  try { sessionStorage.setItem(CHAVE_SESSAO, JSON.stringify(dados)); } catch { /* ignora */ }
+  try {
+    sessionStorage.setItem(CHAVE_SESSAO, JSON.stringify(dados));
+  } catch {
+    /* ignora */
+  }
 };
 const limparSessao = () => {
-  try { sessionStorage.removeItem(CHAVE_SESSAO); } catch { /* ignora */ }
+  try {
+    sessionStorage.removeItem(CHAVE_SESSAO);
+  } catch {
+    /* ignora */
+  }
 };
 
 export default function App() {
@@ -27,9 +50,11 @@ export default function App() {
   const [inputSala, setInputSala] = useState('');
   const [emJogo, setEmJogo] = useState(false);
   const [jogoAtual, setJogoAtual] = useState(''); // id do jogo (veja src/games/catalogo.js)
+  const [modoSoloAtivo, setModoSoloAtivo] = useState(false);
   const [totalJogadores, setTotalJogadores] = useState(1);
   const [lider, setLider] = useState('');
   const [toasts, setToasts] = useState([]);
+  const [mudo, setMudo] = useState(() => estaMudo());
   // Se havia uma sala guardada, mostra "Reconectando..." em vez do menu até o servidor responder
   const [reconectando, setReconectando] = useState(() => !!lerSessao());
 
@@ -41,17 +66,41 @@ export default function App() {
   }, []);
 
   // tipo: 'sucesso' | 'erro' | 'info'
-  const notificar = useCallback((mensagem, tipo = 'info') => {
-    const id = Date.now() + Math.random();
-    setToasts((atual) => [...atual, { id, mensagem, tipo }]);
-    setTimeout(() => removerToast(id), 4000);
-  }, [removerToast]);
+  const notificar = useCallback(
+    (mensagem, tipo = 'info') => {
+      const id = Date.now() + Math.random();
+      setToasts((atual) => [...atual, { id, mensagem, tipo }]);
+      setTimeout(() => removerToast(id), 4000);
+    },
+    [removerToast]
+  );
+
+  // Sincroniza estado de áudio e controla a trilha do lobby quando fora de partida
+  useEffect(() => {
+    setMudo(estaMudo());
+    if (!emJogo && !reconectando) {
+      iniciarTrilha('default');
+      return () => pararTrilha();
+    }
+    return undefined;
+  }, [emJogo, reconectando]);
+
+  const handleAlternarSomMenu = () => {
+    const novoMudo = alternarMudo();
+    setMudo(novoMudo);
+    if (!novoMudo) {
+      iniciarTrilha('default');
+      tocarSom('clique');
+    }
+  };
 
   useEffect(() => {
     // Se existe uma sala guardada, pede ao servidor para devolver a vaga
     const tentarRetomarSessao = () => {
       const sessao = lerSessao();
-      if (sessao?.codigoSala) socket.emit('reconectar-sala', { codigoSala: sessao.codigoSala });
+      if (sessao?.codigoSala) {
+        socket.emit('reconectar-sala', { codigoSala: sessao.codigoSala });
+      }
     };
 
     const aoConectar = () => {
@@ -69,30 +118,35 @@ export default function App() {
     socket.on('sala-criada', ({ codigoSala, lider, totalJogadores, jogo }) => {
       const total = totalJogadores ?? 1;
       totalRef.current = total;
+      setModoSoloAtivo(false);
       setCodigoSala(codigoSala);
       setLider(lider);
       setTotalJogadores(total);
       if (jogo) setJogoAtual(jogo);
       salvarSessao({ codigoSala, jogo });
       setEmJogo(true);
+      tocarSom('entrada');
       notificar(`Sala ${codigoSala} criada! Compartilhe o código.`, 'sucesso');
     });
 
     // Participante: servidor confirmou a entrada
     socket.on('sala-entrada', ({ codigoSala, lider, totalJogadores, jogo }) => {
       totalRef.current = totalJogadores;
+      setModoSoloAtivo(false);
       setCodigoSala(codigoSala);
       setLider(lider);
       setTotalJogadores(totalJogadores);
       if (jogo) setJogoAtual(jogo);
       salvarSessao({ codigoSala, jogo });
       setEmJogo(true);
+      tocarSom('entrada');
       notificar('Você entrou na sala!', 'sucesso');
     });
 
     // Voltou para a mesma vaga (recarregou a página ou a conexão caiu e voltou)
     socket.on('sala-reconectada', ({ codigoSala, lider, totalJogadores, jogo }) => {
       totalRef.current = totalJogadores;
+      setModoSoloAtivo(false);
       setCodigoSala(codigoSala);
       setLider(lider);
       setTotalJogadores(totalJogadores);
@@ -100,6 +154,7 @@ export default function App() {
       salvarSessao({ codigoSala, jogo });
       setEmJogo(true);
       setReconectando(false);
+      tocarSom('entrada');
       notificar('Reconectado à sala!', 'sucesso');
     });
 
@@ -108,19 +163,25 @@ export default function App() {
       limparSessao();
       setReconectando(false);
       setEmJogo(false);
+      setModoSoloAtivo(false);
       setCodigoSala('');
       setLider('');
       setJogoAtual('');
       setTotalJogadores(1);
       totalRef.current = 1;
+      tocarSom('alerta');
       notificar('Sua sala não existe mais ou a vaga expirou. Entre novamente.', 'info');
     });
 
     // Contagem e líder atualizados (para todos na sala)
     socket.on('atualizar-sala', ({ totalJogadores, lider }) => {
       if (totalJogadores !== undefined) {
-        if (totalJogadores > totalRef.current) notificar('Novo participante entrou na sala!', 'sucesso');
-        if (totalJogadores < totalRef.current) notificar('Um participante saiu da sala.', 'info');
+        if (totalJogadores > totalRef.current) {
+          notificar('Novo participante entrou na sala!', 'sucesso');
+        }
+        if (totalJogadores < totalRef.current) {
+          notificar('Um participante saiu da sala.', 'info');
+        }
         totalRef.current = totalJogadores;
         setTotalJogadores(totalJogadores);
       }
@@ -129,20 +190,24 @@ export default function App() {
 
     socket.on('mudar-lideranca', ({ novoLider }) => {
       setLider(novoLider);
+      tocarSom('troca-papel');
       notificar('Os papéis foram invertidos!', 'info');
     });
 
     socket.on('sala-encerrada', () => {
       limparSessao();
       setEmJogo(false);
+      setModoSoloAtivo(false);
       setCodigoSala('');
       setLider('');
       setJogoAtual('');
       totalRef.current = 1;
+      tocarSom('alerta');
       notificar('O admin saiu e a sala foi encerrada.', 'info');
     });
 
     socket.on('erro', ({ mensagem }) => {
+      tocarSom('erro');
       notificar(mensagem, 'erro');
     });
 
@@ -161,6 +226,19 @@ export default function App() {
   }, [notificar]);
 
   const criarSala = (idJogo) => {
+    tocarSom('clique');
+    if (ehJogoSolo(idJogo)) {
+      limparSessao();
+      setModoSoloAtivo(true);
+      setCodigoSala('');
+      setLider('');
+      setTotalJogadores(1);
+      totalRef.current = 1;
+      setJogoAtual(idJogo);
+      setEmJogo(true);
+      return;
+    }
+
     const codigo = Math.random().toString(36).substring(2, 6).toUpperCase();
     socket.emit('criar-sala', { codigoSala: codigo, jogo: idJogo });
   };
@@ -168,14 +246,19 @@ export default function App() {
   const entrarSala = (e) => {
     e.preventDefault();
     if (!inputSala.trim()) return;
+    tocarSom('clique');
     // Só emite; o jogo abre quando o servidor responder 'sala-entrada'
     socket.emit('entrar-sala', inputSala.trim().toUpperCase());
   };
 
   const voltarHome = () => {
-    socket.emit('sair-sala');
+    tocarSom('clique');
+    if (!modoSoloAtivo) {
+      socket.emit('sair-sala');
+    }
     limparSessao();
     setEmJogo(false);
+    setModoSoloAtivo(false);
     setCodigoSala('');
     setLider('');
     setJogoAtual('');
@@ -185,6 +268,7 @@ export default function App() {
 
   // Desiste de retomar a sala e volta ao menu
   const cancelarReconexao = () => {
+    tocarSom('clique');
     limparSessao();
     setReconectando(false);
   };
@@ -199,6 +283,7 @@ export default function App() {
           <div className="w-14 h-14 border-4 border-emerald-500 border-t-transparent rounded-full animate-spin"></div>
           <p className="text-lg text-emerald-300">Reconectando à sua sala...</p>
           <button
+            type="button"
             onClick={cancelarReconexao}
             className="text-sm text-slate-400 hover:text-white underline cursor-pointer"
           >
@@ -213,21 +298,42 @@ export default function App() {
     <>
       <ToastContainer toasts={toasts} remover={removerToast} />
 
-      {/* Faixa de aviso quando a conexão cai no meio de uma partida */}
-      {emJogo && !conectado && (
+      {/* Controle global de áudio na tela inicial (cada jogo possui o seu próprio botão interno) */}
+      {!emJogo && (
+        <button
+          type="button"
+          onClick={handleAlternarSomMenu}
+          title={mudo ? 'Ativar trilha e efeitos sonoros' : 'Silenciar som do hub'}
+          className="fixed top-4 right-4 z-40 flex items-center gap-1.5 bg-slate-800/95 hover:bg-slate-700 border border-slate-700 px-3 py-1.5 rounded-full text-xs text-slate-300 shadow-lg backdrop-blur-sm transition cursor-pointer"
+        >
+          {mudo ? (
+            <VolumeX size={16} className="text-rose-400" />
+          ) : (
+            <Volume2 size={16} className="text-emerald-400" />
+          )}
+          <span className="hidden sm:inline">{mudo ? 'Mudo' : 'Som'}</span>
+        </button>
+      )}
+
+      {/* Faixa de aviso quando a conexão cai no meio de uma partida multiplayer */}
+      {emJogo && !modoSoloAtivo && !conectado && (
         <div className="fixed bottom-4 left-1/2 -translate-x-1/2 z-50 bg-amber-500 text-slate-900 font-semibold text-sm px-4 py-2 rounded-full shadow-lg animate-pulse">
           Conexão perdida. Reconectando...
         </div>
       )}
 
       {emJogo && JogoAtual ? (
-        <JogoAtual
-          socket={socket}
-          codigoSala={codigoSala}
-          voltarHome={voltarHome}
-          totalJogadores={totalJogadores}
-          lider={lider}
-        />
+        modoSoloAtivo ? (
+          <JogoAtual voltarHome={voltarHome} />
+        ) : (
+          <JogoAtual
+            socket={socket}
+            codigoSala={codigoSala}
+            voltarHome={voltarHome}
+            totalJogadores={totalJogadores}
+            lider={lider}
+          />
+        )
       ) : (
         <MenuJogos
           conectado={conectado}

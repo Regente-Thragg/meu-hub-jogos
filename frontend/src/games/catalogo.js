@@ -10,6 +10,9 @@ import CruzadinhaGame from './cruzadinha/CruzadinhaGame';
 import MemoriaGame from './memoria/MemoriaGame';
 import MinhocaGame from './minhoca/MinhocaGame';
 import UnoGame from './uno/UnoGame';
+import BatalhaNavalGame from './batalha-naval/BatalhaNavalGame';
+import PPTGame from './pedra-papel-tesoura/PPTGame';
+import QuebraCabecaGame from './quebra-cabeca/QuebraCabecaGame';
 import {
   IconeOrigami,
   IconeStop,
@@ -23,6 +26,9 @@ import {
   IconeMemoria,
   IconeMinhoca,
   IconeUno,
+  IconeBatalhaNaval,
+  IconePPT,
+  IconeQuebraCabeca,
 } from '../components/icones/IconesJogos';
 
 // =====================================================================
@@ -203,6 +209,48 @@ export const JOGOS = [
       borda: 'hover:border-red-500/60',
       botao: 'bg-red-600 hover:bg-red-500 text-white',
       chip: 'text-red-300',
+    },
+  },
+  {
+    id: 'batalha-naval',
+    nome: 'Batalha Naval',
+    descricao: 'Posicione sua frota e acerte os tiros no tabuleiro adversário.',
+    jogadores: '2 jogadores',
+    Icone: IconeBatalhaNaval,
+    Componente: BatalhaNavalGame,
+    tema: {
+      faixa: 'from-sky-500/25 to-cyan-500/5',
+      borda: 'hover:border-sky-500/60',
+      botao: 'bg-sky-600 hover:bg-sky-500 text-white',
+      chip: 'text-sky-300',
+    },
+  },
+  {
+    id: 'pedra-papel-tesoura',
+    nome: 'Pedra, Papel e Tesoura',
+    descricao: 'Escolha sua peça na arena e veja qual tipo domina o campo.',
+    jogadores: '1 a 3 jogadores',
+    Icone: IconePPT,
+    Componente: PPTGame,
+    tema: {
+      faixa: 'from-amber-500/25 to-yellow-500/5',
+      borda: 'hover:border-amber-500/60',
+      botao: 'bg-amber-500 hover:bg-amber-400 text-slate-900',
+      chip: 'text-amber-300',
+    },
+  },
+  {
+    id: 'quebra-cabeca',
+    nome: 'Quebra-Cabeça',
+    descricao: 'Monte as peças para completar a imagem.',
+    jogadores: '1 jogador',
+    Icone: IconeQuebraCabeca,
+    Componente: QuebraCabecaGame,
+    tema: {
+      faixa: 'from-emerald-500/25 to-lime-500/5',
+      borda: 'hover:border-emerald-500/60',
+      botao: 'bg-emerald-600 hover:bg-emerald-500 text-white',
+      chip: 'text-emerald-300',
     },
   },
 ];

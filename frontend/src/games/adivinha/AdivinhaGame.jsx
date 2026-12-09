@@ -1,6 +1,7 @@
-import React, { useState, useEffect } from 'react';
-import { Sparkles, RotateCcw, ArrowLeft, RefreshCw, Play } from 'lucide-react';
+import React, { useState, useEffect, useRef } from 'react';
+import { Sparkles, RotateCcw, ArrowLeft, RefreshCw, Play, Volume2, VolumeX } from 'lucide-react';
 import Origami, { duracaoAnimacao } from '../../components/Origami';
+import { iniciarTrilha, pararTrilha, tocarSom, alternarMudo, estaMudo } from '../../utils/audio';
 
 // totalJogadores e lider vêm do App (fonte única da verdade, atualizada pelo servidor)
 export default function AdivinhaGame({ socket, codigoSala, voltarHome, totalJogadores = 1, lider = '' }) {
@@ -10,15 +11,21 @@ export default function AdivinhaGame({ socket, codigoSala, voltarHome, totalJoga
   const [abaEscolhida, setAbaEscolhida] = useState(null);
   const [corTemp, setCorTemp] = useState('');
   const [numTemp, setNumTemp] = useState(null);
+  const [mudo, setMudo] = useState(() => estaMudo());
 
-  const souOLider = lider === socket.id; // lider = admin (quem roda o origami)
+  const jogadoresAnterioresRef = useRef(totalJogadores);
+  const etapaAnteriorRef = useRef(etapa);
+
+  const souOLider = lider === socket?.id; // lider = admin (quem roda o origami)
 
   const cores = [
-    { nome: 'Vermelho', cor: 'bg-red-500 hover:bg-red-600 text-white' },
-    { nome: 'Azul', cor: 'bg-blue-500 hover:bg-blue-600 text-white' },
-    { nome: 'Verde', cor: 'bg-emerald-500 hover:bg-emerald-600 text-white' },
-    { nome: 'Amarelo', cor: 'bg-amber-400 hover:bg-amber-500 text-slate-900 font-bold' }
+    { nome: 'Vermelho', cor: 'bg-red-500 hover:bg-red-600 text-white', glow: 'shadow-red-500/20 border-red-500/40' },
+    { nome: 'Azul', cor: 'bg-blue-500 hover:bg-blue-600 text-white', glow: 'shadow-blue-500/20 border-blue-500/40' },
+    { nome: 'Verde', cor: 'bg-emerald-500 hover:bg-emerald-600 text-white', glow: 'shadow-emerald-500/20 border-emerald-500/40' },
+    { nome: 'Amarelo', cor: 'bg-amber-400 hover:bg-amber-500 text-slate-900 font-bold', glow: 'shadow-amber-400/20 border-amber-400/40' }
   ];
+
+  const glowAtual = cores.find((c) => c.nome === corEscolhida)?.glow || 'border-slate-700';
 
   const abasInternas = {
     1: "Você vai tirar 10 na próxima prova! 🎯",
@@ -29,6 +36,59 @@ export default function AdivinhaGame({ socket, codigoSala, voltarHome, totalJoga
     6: "Sorte grande: ganhe um abraço! 🤗",
     7: "Cuidado: dia de fofocas! 🤐",
     8: "Você será o líder da turma amanhã 👑"
+  };
+
+  // Trilha sonora própria do Origami Adivinha
+  useEffect(() => {
+    iniciarTrilha('adivinha');
+    return () => pararTrilha();
+  }, []);
+
+  // Efeito sonoro quando o participante entra na sala
+  useEffect(() => {
+    if (jogadoresAnterioresRef.current < 2 && totalJogadores >= 2) {
+      tocarSom('entrada');
+    }
+    jogadoresAnterioresRef.current = totalJogadores;
+  }, [totalJogadores]);
+
+  // Efeitos sonoros sincronizados com a animação do origami e a revelação
+  useEffect(() => {
+    let intervaloDobras = null;
+
+    if (etapa === 'ANIMANDO_1' || etapa === 'ANIMANDO_2') {
+      const reps = Math.max(1, Number(etapa === 'ANIMANDO_1' ? numeroEscolhido : abaEscolhida) || 1);
+      const totalMs = duracaoAnimacao(reps);
+      const passoMs = Math.max(140, Math.floor(totalMs / reps));
+      let passoAtual = 0;
+
+      tocarSom('origami-dobrar', { passo: 0, total: reps });
+      intervaloDobras = setInterval(() => {
+        passoAtual += 1;
+        if (passoAtual < reps) {
+          tocarSom('origami-dobrar', { passo: passoAtual, total: reps });
+        } else {
+          clearInterval(intervaloDobras);
+        }
+      }, passoMs);
+    } else if (etapa === 'REVELAR' && etapaAnteriorRef.current !== 'REVELAR') {
+      tocarSom('revelar');
+    }
+
+    etapaAnteriorRef.current = etapa;
+
+    return () => {
+      if (intervaloDobras) clearInterval(intervaloDobras);
+    };
+  }, [etapa, numeroEscolhido, abaEscolhida]);
+
+  const handleAlternarSom = () => {
+    const novoEstadoMudo = alternarMudo();
+    setMudo(novoEstadoMudo);
+    if (!novoEstadoMudo) {
+      iniciarTrilha('adivinha');
+      tocarSom('clique');
+    }
   };
 
   const reiniciarEstadoLocal = () => {
@@ -42,6 +102,8 @@ export default function AdivinhaGame({ socket, codigoSala, voltarHome, totalJoga
 
   // Sincroniza o estado do jogo entre os dois jogadores
   useEffect(() => {
+    if (!socket) return;
+
     const aoAtualizarJogo = (dados) => {
       if (dados.etapa !== undefined) setEtapa(dados.etapa);
       if (dados.corEscolhida !== undefined) setCorEscolhida(dados.corEscolhida);
@@ -69,11 +131,22 @@ export default function AdivinhaGame({ socket, codigoSala, voltarHome, totalJoga
   }, [totalJogadores]);
 
   const enviarAcao = (novosDados) => {
-    socket.emit('acao-jogo', { codigoSala, dados: novosDados });
+    socket?.emit('acao-jogo', { codigoSala, dados: novosDados });
+  };
+
+  const escolherCor = (nomeCor, indice) => {
+    setCorTemp(nomeCor);
+    tocarSom('selecionar', { tom: indice + 1 });
+  };
+
+  const escolherNumero = (num) => {
+    setNumTemp(num);
+    tocarSom('selecionar', { tom: num });
   };
 
   const confirmarEscolhaInicial = () => {
     if (!corTemp || !numTemp) return;
+    tocarSom('confirmar');
     setCorEscolhida(corTemp);
     setNumeroEscolhido(numTemp);
     const proximaEtapa = 'AGUARDANDO_RODAR_1';
@@ -94,6 +167,7 @@ export default function AdivinhaGame({ socket, codigoSala, voltarHome, totalJoga
   };
 
   const selecionarAba = (numAba) => {
+    tocarSom('confirmar');
     setAbaEscolhida(numAba);
     const proximaEtapa = 'AGUARDANDO_RODAR_2';
     setEtapa(proximaEtapa);
@@ -113,12 +187,14 @@ export default function AdivinhaGame({ socket, codigoSala, voltarHome, totalJoga
   };
 
   const reiniciarJogo = () => {
+    tocarSom('troca-papel');
     reiniciarEstadoLocal();
     enviarAcao({ etapa: 'ESCOLHER_COR', corEscolhida: '', numeroEscolhido: null, abaEscolhida: null });
   };
 
   const pedirTrocaLideranca = () => {
-    socket.emit('pedir-lideranca', { codigoSala });
+    tocarSom('troca-papel');
+    socket?.emit('pedir-lideranca', { codigoSala });
   };
 
   // Status mostrado no topo, de acordo com o papel de quem está vendo
@@ -165,17 +241,27 @@ export default function AdivinhaGame({ socket, codigoSala, voltarHome, totalJoga
   };
 
   return (
-    <div className="min-h-screen bg-slate-900 text-white flex flex-col items-center justify-center p-4">
+    <div className="min-h-screen bg-slate-900 text-white flex flex-col items-center justify-center p-4 relative overflow-hidden">
       <button
         onClick={voltarHome}
-        className="absolute top-4 left-4 flex items-center gap-2 text-slate-400 hover:text-white transition cursor-pointer"
+        className="absolute top-4 left-4 flex items-center gap-2 text-slate-400 hover:text-white transition cursor-pointer z-10"
       >
         <ArrowLeft size={20} /> Sair da Sala
       </button>
 
-      <div className="bg-slate-800 p-8 rounded-2xl shadow-2xl max-w-lg w-full text-center border border-slate-700">
+      <button
+        type="button"
+        onClick={handleAlternarSom}
+        title={mudo ? 'Ativar trilha e efeitos sonoros' : 'Silenciar jogo'}
+        className="absolute top-4 right-4 flex items-center gap-1.5 bg-slate-800 hover:bg-slate-700 border border-slate-700 px-3 py-1.5 rounded-full text-xs text-slate-300 transition cursor-pointer z-10"
+      >
+        {mudo ? <VolumeX size={16} className="text-rose-400" /> : <Volume2 size={16} className="text-emerald-400" />}
+        <span className="hidden sm:inline">{mudo ? 'Mudo' : 'Som'}</span>
+      </button>
+
+      <div className={`bg-slate-800 p-8 rounded-2xl shadow-2xl max-w-lg w-full text-center border transition-all duration-500 ${glowAtual}`}>
         <h1 className="text-3xl font-bold mb-2 text-emerald-400 flex items-center justify-center gap-2">
-          <Sparkles className="text-amber-400" /> Origami Adivinha
+          <Sparkles className="text-amber-400 animate-pulse" /> Origami Adivinha
         </h1>
         <p className="text-sm text-slate-400 mb-2">Sala: <span className="font-mono text-emerald-300 font-bold">{codigoSala}</span></p>
 
@@ -201,10 +287,10 @@ export default function AdivinhaGame({ socket, codigoSala, voltarHome, totalJoga
                 <div>
                   <p className="text-sm text-slate-400 mb-2">1. Escolha uma cor:</p>
                   <div className="grid grid-cols-2 gap-3">
-                    {cores.map((item) => (
+                    {cores.map((item, idx) => (
                       <button
                         key={item.nome}
-                        onClick={() => setCorTemp(item.nome)}
+                        onClick={() => escolherCor(item.nome, idx)}
                         className={`p-4 rounded-xl shadow font-bold transition cursor-pointer border-2 ${
                           corTemp === item.nome ? 'border-white scale-105' : 'border-transparent'
                         } ${item.cor}`}
@@ -222,9 +308,9 @@ export default function AdivinhaGame({ socket, codigoSala, voltarHome, totalJoga
                       {[1, 2, 3, 4, 5, 6, 7, 8, 9, 10].map((num) => (
                         <button
                           key={num}
-                          onClick={() => setNumTemp(num)}
+                          onClick={() => escolherNumero(num)}
                           className={`p-2 rounded-lg font-bold transition cursor-pointer ${
-                            numTemp === num ? 'bg-emerald-500 text-slate-900' : 'bg-slate-700 hover:bg-slate-600 text-white'
+                            numTemp === num ? 'bg-emerald-500 text-slate-900 scale-105' : 'bg-slate-700 hover:bg-slate-600 text-white'
                           }`}
                         >
                           {num}
@@ -296,7 +382,7 @@ export default function AdivinhaGame({ socket, codigoSala, voltarHome, totalJoga
                     <button
                       key={num}
                       onClick={() => selecionarAba(num)}
-                      className="bg-indigo-600 hover:bg-indigo-500 transition p-6 rounded-xl text-2xl font-bold shadow-lg cursor-pointer"
+                      className="bg-indigo-600 hover:bg-indigo-500 hover:scale-[1.03] transition p-6 rounded-xl text-2xl font-bold shadow-lg cursor-pointer"
                     >
                       Aba {num}
                     </button>
@@ -336,8 +422,20 @@ export default function AdivinhaGame({ socket, codigoSala, voltarHome, totalJoga
 
         {/* REVELAR */}
         {etapa === 'REVELAR' && (
-          <div className="bg-slate-900 p-6 rounded-xl border border-emerald-500/50">
-            <h3 className="text-sm uppercase tracking-wider text-slate-400 mb-2">O destino revelou:</h3>
+          <div className="bg-slate-900 p-6 rounded-xl border border-emerald-500/60 shadow-[0_0_30px_rgba(16,185,129,0.2)] transition-all">
+            <div className="flex items-center justify-center gap-1.5 text-xs uppercase tracking-wider text-amber-300 mb-2">
+              <Sparkles size={14} className="animate-spin" />
+              <span>O destino revelou</span>
+              <Sparkles size={14} className="animate-spin" />
+            </div>
+
+            {corEscolhida && (
+              <p className="text-[11px] text-slate-400 mb-3">
+                Cor <strong className="text-slate-200">{corEscolhida}</strong> ·{' '}
+                {numeroEscolhido}x · Aba <strong className="text-indigo-300">{abaEscolhida}</strong>
+              </p>
+            )}
+
             <p className="text-2xl font-bold text-emerald-300 mb-6">
               "{abasInternas[abaEscolhida] || "Muita sorte no seu futuro!"}"
             </p>

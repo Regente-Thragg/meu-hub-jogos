@@ -1,15 +1,25 @@
-import React from 'react';
+import React, { useRef } from 'react';
 import { Users, ArrowRight, LogIn, Plus } from 'lucide-react';
 import { JOGOS } from '../games/catalogo';
+import { tocarSom } from '../utils/audio';
 
 export default function MenuJogos({ conectado, aoCriarSala, inputSala, setInputSala, aoEntrarSala }) {
+  const ultimoHoverRef = useRef(0);
+
+  const aoPassarMouseCard = (indice) => {
+    const agora = Date.now();
+    if (agora - ultimoHoverRef.current < 140) return;
+    ultimoHoverRef.current = agora;
+    tocarSom('selecionar', { tom: indice % 6 });
+  };
+
   return (
     <div className="min-h-screen bg-slate-900 text-white">
-      {/* Cabeçalho */}
+      {/* Cabeçalho (com respiro à direita para o botão fixo de Som/Mudo do App.jsx) */}
       <header className="border-b border-slate-800 bg-slate-900/80 backdrop-blur">
-        <div className="max-w-5xl mx-auto px-4 py-4 flex items-center justify-between">
+        <div className="max-w-5xl mx-auto px-4 pr-16 sm:pr-24 xl:pr-4 py-4 flex items-center justify-between gap-3">
           <div className="flex items-center gap-3">
-            <div className="w-10 h-10 rounded-xl bg-linear-to-br from-emerald-500 to-teal-600 flex items-center justify-center text-xl shadow-lg">
+            <div className="w-10 h-10 rounded-xl bg-linear-to-br from-emerald-500 to-teal-600 flex items-center justify-center text-xl shadow-lg shrink-0">
               🎲
             </div>
             <div className="leading-tight">
@@ -18,7 +28,7 @@ export default function MenuJogos({ conectado, aoCriarSala, inputSala, setInputS
             </div>
           </div>
 
-          <div className="flex items-center gap-2 bg-slate-800 border border-slate-700 rounded-full px-3 py-1.5">
+          <div className="flex items-center gap-2 bg-slate-800 border border-slate-700 rounded-full px-3 py-1.5 shrink-0">
             <span className={`w-2.5 h-2.5 rounded-full ${conectado ? 'bg-emerald-500 animate-pulse' : 'bg-rose-500'}`}></span>
             <span className="text-xs text-slate-300">{conectado ? 'Conectado' : 'Desconectado'}</span>
           </div>
@@ -32,9 +42,10 @@ export default function MenuJogos({ conectado, aoCriarSala, inputSala, setInputS
           <p className="text-sm text-slate-400 mb-6">Crie uma sala e compartilhe o código com seus amigos.</p>
 
           <div className="grid gap-5 sm:grid-cols-2 lg:grid-cols-3">
-            {JOGOS.map(({ id, nome, descricao, jogadores, Icone, tema }) => (
+            {JOGOS.map(({ id, nome, descricao, jogadores, Icone, tema }, indice) => (
               <article
                 key={id}
+                onMouseEnter={() => aoPassarMouseCard(indice)}
                 className={`group flex flex-col bg-slate-800 border border-slate-700 rounded-2xl overflow-hidden shadow-lg transition hover:-translate-y-1 hover:shadow-2xl ${tema.borda}`}
               >
                 <div className={`h-36 bg-linear-to-br ${tema.faixa} flex items-center justify-center`}>
@@ -52,6 +63,7 @@ export default function MenuJogos({ conectado, aoCriarSala, inputSala, setInputS
                   </span>
 
                   <button
+                    type="button"
                     onClick={() => aoCriarSala(id)}
                     disabled={!conectado}
                     className={`w-full ${tema.botao} font-semibold py-2.5 rounded-xl shadow transition flex items-center justify-center gap-2 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed`}

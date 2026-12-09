@@ -12,7 +12,10 @@ import {
   Medal,
   Eraser,
   HelpCircle,
+  Volume2,
+  VolumeX,
 } from 'lucide-react';
+import { iniciarTrilha, pararTrilha, tocarSom, alternarMudo, estaMudo } from '../../utils/audio';
 
 function limparPalavraEntrada(texto) {
   return (texto || '')
@@ -175,7 +178,11 @@ function gerarArvoreCruzadinha(itensValidos) {
       if (l > maxL) maxL = l;
       if (c < minC) minC = c;
     }
-    const dirFallback = colocadas.filter((p) => p.direcao === 'H').length <= colocadas.filter((p) => p.direcao === 'V').length ? 'H' : 'V';
+    const dirFallback =
+      colocadas.filter((p) => p.direcao === 'H').length <=
+      colocadas.filter((p) => p.direcao === 'V').length
+        ? 'H'
+        : 'V';
     gravarPalavra(item, maxL + 2, minC, dirFallback);
   }
 
@@ -286,6 +293,7 @@ export default function CruzadinhaGame({
   const [classificacao, setClassificacao] = useState([]); // [{ pos, id, nome, resolvidasCount, totalPalavras, tempoMs }]
   const [vencedorInfo, setVencedorInfo] = useState(null); // { id, nome, tempoMs }
   const [placar, setPlacar] = useState({}); // { [nome]: vitorias }
+  const [mudo, setMudo] = useState(() => estaMudo());
 
   // 15 campos de digitação exclusivos do Admin
   const [camposAdmin, setCamposAdmin] = useState(() => criarCamposIniciais15());
@@ -296,12 +304,41 @@ export default function CruzadinhaGame({
   const [palavraAtivaId, setPalavraAtivaId] = useState(null);
   const [respostaInput, setRespostaInput] = useState('');
   const inputRespostaRef = useRef(null);
+  const vencedorAnteriorIdRef = useRef(null);
 
   // Animações intuitivas de acerto e erro
   const [animAcerto, setAnimAcerto] = useState(null); // { texto, celulasKeys: Set, key }
   const [animErro, setAnimErro] = useState(null); // { texto, celulasKeys: Set, key }
 
-  const souAdmin = lider ? lider === socket.id : totalJogadores === 1;
+  const souAdmin = lider ? lider === socket?.id : totalJogadores === 1;
+
+  // Trilha sonora própria das Palavras Cruzadas
+  useEffect(() => {
+    iniciarTrilha('cruzadinha');
+    return () => pararTrilha();
+  }, []);
+
+  // Som quando o 1º colocado conclui a cruzadinha
+  useEffect(() => {
+    const novoVencedorId = vencedorInfo?.id || null;
+    if (novoVencedorId && vencedorAnteriorIdRef.current !== novoVencedorId) {
+      if (novoVencedorId === socket?.id) {
+        tocarSom('vitoria');
+      } else {
+        tocarSom('alerta');
+      }
+    }
+    vencedorAnteriorIdRef.current = novoVencedorId;
+  }, [vencedorInfo, socket]);
+
+  const handleAlternarSom = () => {
+    const novoEstadoMudo = alternarMudo();
+    setMudo(novoEstadoMudo);
+    if (!novoEstadoMudo) {
+      iniciarTrilha('cruzadinha');
+      tocarSom('clique');
+    }
+  };
 
   const aplicarEstado = (dados) => {
     if (!dados) return;
@@ -314,6 +351,8 @@ export default function CruzadinhaGame({
           setMinhasResolvidasIds([]);
           setPalavraAtivaId(null);
           setRespostaInput('');
+        } else if (dados.fase === 'JOGANDO' && faseAnterior === 'CONFIGURANDO_CRUZADINHA') {
+          tocarSom('inicio-partida');
         }
         return dados.fase;
       });
@@ -330,7 +369,7 @@ export default function CruzadinhaGame({
     if (dados.inicioRodadaTs !== undefined) setInicioRodadaTs(dados.inicioRodadaTs);
     if (dados.progressoJogadores) {
       setProgressoJogadores(dados.progressoJogadores);
-      const meuProg = dados.progressoJogadores[socket.id];
+      const meuProg = dados.progressoJogadores[socket?.id];
       if (meuProg && Array.isArray(meuProg.resolvidas)) {
         setMinhasResolvidasIds((atual) =>
           atual.length >= meuProg.resolvidas.length ? atual : meuProg.resolvidas
@@ -344,6 +383,7 @@ export default function CruzadinhaGame({
   };
 
   useEffect(() => {
+    if (!socket) return;
     const aoAtualizarJogo = (dados) => aplicarEstado(dados);
     const aoSincronizar = (dados) => aplicarEstado(dados);
 
@@ -367,6 +407,7 @@ export default function CruzadinhaGame({
   };
 
   const limparCamposAdmin = () => {
+    tocarSom('clique');
     setCamposAdmin(criarCamposIniciais15());
     setAvisoLocal('');
   };
@@ -377,6 +418,7 @@ export default function CruzadinhaGame({
 
     const totalNaSala = Math.max(totalJogadores, jogadores.length);
     if (totalNaSala < 2) {
+      tocarSom('erro');
       setAvisoLocal('São necessários pelo menos 2 jogadores na sala para iniciar.');
       return;
     }
@@ -390,14 +432,17 @@ export default function CruzadinhaGame({
       if (!pLimpa && !dicaLimpa) continue;
 
       if (pLimpa.length < 2) {
+        tocarSom('erro');
         setAvisoLocal(`O campo ${i + 1} precisa ter uma palavra com pelo menos 2 letras.`);
         return;
       }
       if (!dicaLimpa) {
+        tocarSom('erro');
         setAvisoLocal(`Escreva a pergunta/dica para a palavra "${pLimpa}" no campo ${i + 1}.`);
         return;
       }
       if (palavrasVistas.has(pLimpa)) {
+        tocarSom('erro');
         setAvisoLocal(`A palavra "${pLimpa}" está repetida. Use palavras diferentes.`);
         return;
       }
@@ -411,6 +456,7 @@ export default function CruzadinhaGame({
     }
 
     if (itensLimpos.length < 2) {
+      tocarSom('erro');
       setAvisoLocal('Preencha pelo menos 2 palavras e suas respectivas perguntas nos campos acima.');
       return;
     }
@@ -423,7 +469,7 @@ export default function CruzadinhaGame({
     setRespostaInput('');
     setAvisoLocal('');
 
-    socket.emit('iniciar-cruzadinha', {
+    socket?.emit('iniciar-cruzadinha', {
       codigoSala,
       grade: novaGrade,
       palavrasCruzadas: novasPalavras,
@@ -450,6 +496,8 @@ export default function CruzadinhaGame({
   );
 
   const selecionarPalavra = (id) => {
+    const itemEscolhido = palavrasCruzadas.find((p) => p.id === id);
+    tocarSom('selecionar', { tom: itemEscolhido ? itemEscolhido.numero : 2 });
     setPalavraAtivaId(id);
     setRespostaInput('');
     setTimeout(() => {
@@ -479,6 +527,7 @@ export default function CruzadinhaGame({
     if (fase === 'CONFIGURANDO_CRUZADINHA' || !palavraAtiva) return;
 
     if (minhasResolvidasIds.includes(palavraAtiva.id)) {
+      tocarSom('erro');
       setAvisoLocal('Você já acertou esta pergunta! Selecione outra na árvore ou na lista.');
       return;
     }
@@ -487,6 +536,7 @@ export default function CruzadinhaGame({
     const alvoNorm = removerAcentosComparacao(palavraAtiva.palavra);
 
     if (!palpiteNorm) {
+      tocarSom('erro');
       setAvisoLocal('Digite sua resposta antes de confirmar.');
       return;
     }
@@ -504,6 +554,12 @@ export default function CruzadinhaGame({
         palavraAtiva.celulas
       );
 
+      if (novasResolvidas.length === palavrasCruzadas.length) {
+        tocarSom('vitoria');
+      } else {
+        tocarSom('acerto', { combo: novasResolvidas.length });
+      }
+
       // Avança automaticamente para a próxima pergunta ainda não resolvida
       const proximaPendente = palavrasCruzadas.find((p) => !novasResolvidas.includes(p.id));
       if (proximaPendente) {
@@ -512,13 +568,14 @@ export default function CruzadinhaGame({
 
       const tempoDecorrido = inicioRodadaTs ? Math.max(500, Date.now() - inicioRodadaTs) : 1000;
 
-      socket.emit('progresso-cruzadinha', {
+      socket?.emit('progresso-cruzadinha', {
         codigoSala,
         palavraId: palavraAtiva.id,
         resolvidas: novasResolvidas,
         tempoMs: tempoDecorrido,
       });
     } else {
+      tocarSom('erro');
       dispararAnimacaoErro(
         `Resposta incorreta para ${palavraAtiva.numero}. ${rotuloDir}! Tente novamente.`,
         palavraAtiva.celulas
@@ -528,7 +585,8 @@ export default function CruzadinhaGame({
 
   const novaRodada = () => {
     if (!souAdmin) return;
-    socket.emit('nova-rodada-cruzadinha', { codigoSala });
+    tocarSom('troca-papel');
+    socket?.emit('nova-rodada-cruzadinha', { codigoSala });
   };
 
   // Conjunto de células já reveladas pelas palavras que o jogador acertou
@@ -598,11 +656,11 @@ export default function CruzadinhaGame({
     palavrasCruzadas.length > 0 && minhasResolvidasIds.length >= palavrasCruzadas.length;
 
   return (
-    <div className="min-h-screen bg-slate-900 text-white flex flex-col items-center justify-center p-4">
+    <div className="min-h-screen bg-slate-900 text-white flex flex-col items-center justify-center p-4 relative">
       <style>{`
         @keyframes cruzAcertoPop {
           0% { transform: scale(0.8); box-shadow: 0 0 0 0 rgba(52, 211, 153, 0.75); }
-          55% { transform: scale(1.14); box-shadow: 0 0 18px 4px rgba(52, 211, 153, 0.5); }
+          55% { transform: scale(1.16); box-shadow: 0 0 20px 5px rgba(52, 211, 153, 0.55); }
           100% { transform: scale(1); box-shadow: 0 0 0 0 rgba(52, 211, 153, 0); }
         }
         @keyframes cruzErroShake {
@@ -623,12 +681,26 @@ export default function CruzadinhaGame({
       <button
         type="button"
         onClick={voltarHome}
-        className="absolute top-4 left-4 flex items-center gap-2 text-slate-400 hover:text-white transition cursor-pointer"
+        className="absolute top-4 left-4 flex items-center gap-2 text-slate-400 hover:text-white transition cursor-pointer z-10"
       >
         <ArrowLeft size={20} /> Sair da Sala
       </button>
 
-      <div className="bg-slate-800 p-5 sm:p-7 rounded-2xl shadow-2xl max-w-6xl w-full border border-slate-700">
+      <button
+        type="button"
+        onClick={handleAlternarSom}
+        title={mudo ? 'Ativar trilha e efeitos sonoros' : 'Silenciar jogo'}
+        className="absolute top-4 right-4 flex items-center gap-1.5 bg-slate-800 hover:bg-slate-700 border border-slate-700 px-3 py-1.5 rounded-full text-xs text-slate-300 transition cursor-pointer z-10"
+      >
+        {mudo ? (
+          <VolumeX size={16} className="text-rose-400" />
+        ) : (
+          <Volume2 size={16} className="text-emerald-400" />
+        )}
+        <span className="hidden sm:inline">{mudo ? 'Mudo' : 'Som'}</span>
+      </button>
+
+      <div className="bg-slate-800 p-5 sm:p-7 rounded-2xl shadow-2xl max-w-6xl w-full border border-slate-700 mt-8 sm:mt-4">
         {/* Cabeçalho */}
         <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
           <h1 className="text-2xl sm:text-3xl font-bold text-emerald-400 flex items-center gap-2">
@@ -741,9 +813,9 @@ export default function CruzadinhaGame({
           <div className="space-y-5">
             {/* Banner de Vitória quando o 1º jogador conclui a cruzadinha */}
             {vencedorInfo && (
-              <div className="bg-slate-900 border-2 border-amber-400/70 rounded-2xl p-4 text-center space-y-2 shadow-lg">
+              <div className="bg-slate-900 border-2 border-amber-400/75 rounded-2xl p-4 text-center space-y-2 shadow-[0_0_25px_rgba(251,191,36,0.2)]">
                 <div className="flex items-center justify-center gap-2 text-base sm:text-lg font-extrabold text-amber-300">
-                  <Trophy size={24} className="text-amber-400 shrink-0" />
+                  <Trophy size={24} className="text-amber-400 shrink-0 animate-bounce" />
                   <span>
                     {vencedorInfo.nome} completou a cruzadinha primeiro e venceu a rodada! (
                     {formatarTempo(vencedorInfo.tempoMs)})
@@ -834,7 +906,7 @@ export default function CruzadinhaGame({
                                   : isAnimAcerto
                                   ? 'anim-cruz-acerto bg-emerald-400/50 border-emerald-200 text-white'
                                   : ativa
-                                  ? 'bg-amber-500/30 border-amber-400 text-amber-100 ring-1 ring-amber-400'
+                                  ? 'bg-amber-500/30 border-amber-400 text-amber-100 ring-1 ring-amber-400 scale-[1.03]'
                                   : revelada
                                   ? 'bg-emerald-500/25 border-emerald-400/70 text-emerald-200'
                                   : 'bg-slate-800 hover:bg-slate-700 border-slate-600 text-slate-400'
@@ -1003,7 +1075,7 @@ export default function CruzadinhaGame({
                         <div
                           key={item.id}
                           className={`py-2 px-2 flex items-center justify-between gap-2 ${
-                            item.id === socket.id ? 'bg-slate-800/70 rounded-lg' : ''
+                            item.id === socket?.id ? 'bg-slate-800/70 rounded-lg' : ''
                           }`}
                         >
                           <div className="flex items-center gap-2 min-w-0">
@@ -1020,7 +1092,7 @@ export default function CruzadinhaGame({
                             </span>
                             <div className="truncate">
                               <span className="font-semibold text-slate-200 block truncate">
-                                {item.nome} {item.id === socket.id ? '(Você)' : ''}
+                                {item.nome} {item.id === socket?.id ? '(Você)' : ''}
                               </span>
                               <span className="text-[11px] text-slate-400">
                                 {terminou

@@ -509,3 +509,131 @@ export function IconeUno({ size = 64, className = '' }) {
     </svg>
   );
 }
+
+export function IconeBatalhaNaval({ size = 64, className = '' }) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 64 64" className={className} aria-hidden="true">
+      <defs>
+        <linearGradient id="ico-naval-mar" x1="0" y1="0" x2="1" y2="1">
+          <stop offset="0" stopColor="#0c4a6e" />
+          <stop offset="1" stopColor="#0f172a" />
+        </linearGradient>
+      </defs>
+      {/* Grade / Radar naval */}
+      <rect
+        x="7"
+        y="7"
+        width="50"
+        height="50"
+        rx="9"
+        fill="url(#ico-naval-mar)"
+        stroke="#38bdf8"
+        strokeWidth="2.5"
+      />
+      <path
+        d="M23.6,7 V57 M40.3,7 V57 M7,23.6 H57 M7,40.3 H57"
+        stroke="rgba(56, 189, 248, 0.25)"
+        strokeWidth="1.5"
+      />
+      {/* Navio estilizado */}
+      <path
+        d="M15,36 L49,36 L44,44 L20,44 Z"
+        fill="#38bdf8"
+        stroke="#e0f2fe"
+        strokeWidth="1.8"
+        strokeLinejoin="round"
+      />
+      <rect x="26" y="27" width="12" height="9" rx="2" fill="#94a3b8" stroke="#e2e8f0" strokeWidth="1.5" />
+      <line x1="32" y1="18" x2="32" y2="27" stroke="#f8fafc" strokeWidth="2.2" strokeLinecap="round" />
+      {/* Mira / impacto */}
+      <circle cx="45" cy="19" r="5" fill="none" stroke="#fbbf24" strokeWidth="2.2" />
+      <circle cx="45" cy="19" r="1.8" fill="#fb7185" />
+    </svg>
+  );
+}
+
+export function IconePPT({ size = 64, className = '' }) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 64 64" className={className} aria-hidden="true">
+      {/* Pedra (canto inferior esquerdo) */}
+      <polygon
+        points="11,48 8,39 14,31 23,30 29,36 27,46 18,49"
+        fill="#a8a29e"
+        stroke="#fbbf24"
+        strokeWidth="2"
+        strokeLinejoin="round"
+      />
+      {/* Papel (canto superior direito) */}
+      <g transform="rotate(10 42 22)">
+        <rect
+          x="31"
+          y="10"
+          width="22"
+          height="26"
+          rx="3.5"
+          fill="#e0f2fe"
+          stroke="#38bdf8"
+          strokeWidth="2.2"
+        />
+        <line x1="35" y1="17" x2="49" y2="17" stroke="#0284c7" strokeWidth="2" strokeLinecap="round" />
+        <line x1="35" y1="23" x2="47" y2="23" stroke="#0284c7" strokeWidth="2" strokeLinecap="round" />
+        <line x1="35" y1="29" x2="44" y2="29" stroke="#0284c7" strokeWidth="2" strokeLinecap="round" />
+      </g>
+      {/* Tesoura (cruzada no centro/base) */}
+      <circle cx="35" cy="48" r="4" fill="none" stroke="#fb7185" strokeWidth="2.4" />
+      <circle cx="46" cy="48" r="4" fill="none" stroke="#fb7185" strokeWidth="2.4" />
+      <line x1="37.5" y1="45" x2="47" y2="33" stroke="#fda4af" strokeWidth="2.5" strokeLinecap="round" />
+      <line x1="43.5" y1="45" x2="34" y2="33" stroke="#fda4af" strokeWidth="2.5" strokeLinecap="round" />
+    </svg>
+  );
+}
+
+export function IconeQuebraCabeca({ size = 64, className = '' }) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 64 64" className={className} aria-hidden="true">
+      {/* Grade de peças do quebra-cabeça */}
+      <rect
+        x="8"
+        y="8"
+        width="48"
+        height="48"
+        rx="8"
+        fill="#0f172a"
+        stroke="#34d399"
+        strokeWidth="2.4"
+      />
+      {/* Peça superior esquerda */}
+      <path
+        d="M11,11 H31 V16 A4,4 0 0,0 31,24 V31 H24 A4,4 0 0,1 16,31 H11 Z"
+        fill="#10b981"
+        stroke="#a7f3d0"
+        strokeWidth="1.6"
+        strokeLinejoin="round"
+      />
+      {/* Peça superior direita */}
+      <path
+        d="M33,11 H53 V31 H48 A4,4 0 0,0 40,31 H33 V24 A4,4 0 0,1 33,16 Z"
+        fill="#38bdf8"
+        stroke="#bae6fd"
+        strokeWidth="1.6"
+        strokeLinejoin="round"
+      />
+      {/* Peça inferior esquerda */}
+      <path
+        d="M11,33 H16 A4,4 0 0,0 24,33 H31 V40 A4,4 0 0,1 31,48 V53 H11 Z"
+        fill="#f59e0b"
+        stroke="#fde68a"
+        strokeWidth="1.6"
+        strokeLinejoin="round"
+      />
+      {/* Peça inferior direita (encaixe destacado) */}
+      <path
+        d="M33,33 H40 A4,4 0 0,1 48,33 H53 V53 H33 V48 A4,4 0 0,0 33,40 Z"
+        fill="#a855f7"
+        stroke="#e9d5ff"
+        strokeWidth="1.6"
+        strokeLinejoin="round"
+      />
+    </svg>
+  );
+}

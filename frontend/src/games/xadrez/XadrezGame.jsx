@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useState, useEffect, useMemo, useRef } from 'react';
 import {
   ArrowLeft,
   RotateCcw,
@@ -8,7 +8,10 @@ import {
   Info,
   Sparkles,
   ShieldCheck,
+  Volume2,
+  VolumeX,
 } from 'lucide-react';
+import { iniciarTrilha, pararTrilha, tocarSom, alternarMudo, estaMudo } from '../../utils/audio';
 
 const TAMANHO = 8;
 
@@ -422,20 +425,52 @@ export default function XadrezGame({
   const [placar, setPlacar] = useState({ admin: 0, convidado: 0, empates: 0 });
   const [selecionada, setSelecionada] = useState(null);
   const [mostrarRegra, setMostrarRegra] = useState(false);
+  const [mudo, setMudo] = useState(() => estaMudo());
 
-  // Animações intuitivas de movimento e eliminação de peça
+  // Animações intuitivas de movimento, rastro do último lance e eliminação de peça
+  const [ultimoLance, setUltimoLance] = useState(null); // { deL, deC, paraL, paraC }
   const [animMovimento, setAnimMovimento] = useState(null); // { paraL, paraC, key }
   const [animEliminada, setAnimEliminada] = useState(null); // { l, c, tipo, cor, key }
 
-  const souAdmin = lider ? lider === socket.id : totalJogadores === 1;
+  const totalJogadoresAnteriorRef = useRef(0);
+  const faseAnteriorRef = useRef('ESCOLHA_COR');
+
+  const souAdmin = lider ? lider === socket?.id : totalJogadores === 1;
   const minhaCor = souAdmin ? corAdmin : corConvidado;
   const meuTurno =
     fase === 'JOGANDO' && totalJogadores >= 2 && turnoCor === minhaCor;
+
+  // Trilha sonora própria do Xadrez
+  useEffect(() => {
+    iniciarTrilha('xadrez');
+    return () => pararTrilha();
+  }, []);
+
+  // Efeito sonoro quando o convidado entra na sala
+  useEffect(() => {
+    if (
+      totalJogadoresAnteriorRef.current > 0 &&
+      totalJogadores > totalJogadoresAnteriorRef.current
+    ) {
+      tocarSom('entrada');
+    }
+    totalJogadoresAnteriorRef.current = totalJogadores;
+  }, [totalJogadores]);
+
+  const handleAlternarSom = () => {
+    const novoMudo = alternarMudo();
+    setMudo(novoMudo);
+    if (!novoMudo) {
+      iniciarTrilha('xadrez');
+      tocarSom('clique');
+    }
+  };
 
   const dispararAnimacoes = (eventosAnim) => {
     if (!eventosAnim) return;
     const stamp = Date.now() + Math.random();
     if (eventosAnim.movimento) {
+      setUltimoLance(eventosAnim.movimento);
       setAnimMovimento({ ...eventosAnim.movimento, key: stamp });
       setTimeout(() => setAnimMovimento(null), 420);
     }
@@ -445,9 +480,47 @@ export default function XadrezGame({
     }
   };
 
-  const aplicarEstado = (dados, comAnimacao = false) => {
+  const tocarSonsEstado = (dados, origemLocal = false) => {
     if (!dados) return;
-    if (dados.fase) setFase(dados.fase);
+
+    if (dados.fase === 'JOGANDO' && faseAnteriorRef.current !== 'JOGANDO' && !origemLocal) {
+      tocarSom('inicio-partida');
+    }
+
+    if (dados.ultimaAnimacao && !origemLocal) {
+      const { eliminada, tipoLance } = dados.ultimaAnimacao;
+      if (eliminada) {
+        tocarSom('acerto', { combo: 3 });
+      } else if (tipoLance === 'roque' || tipoLance === 'promocao') {
+        tocarSom('troca-papel');
+      } else if (dados.ultimaAnimacao.movimento) {
+        tocarSom('peca-mover');
+      }
+    }
+
+    if (dados.fase === 'FINALIZADO' && faseAnteriorRef.current !== 'FINALIZADO') {
+      if (dados.vencedorPapel === 'empate') {
+        tocarSom('alerta');
+      } else {
+        const euVenci =
+          (dados.vencedorPapel === 'admin' && souAdmin) ||
+          (dados.vencedorPapel === 'convidado' && !souAdmin);
+        tocarSom(euVenci ? 'vitoria' : 'derrota');
+      }
+    } else if (dados.fase === 'JOGANDO' && dados.emXeque && !origemLocal) {
+      tocarSom('alerta');
+    }
+  };
+
+  const aplicarEstado = (dados, comAnimacao = false, origemLocal = false) => {
+    if (!dados) return;
+
+    tocarSonsEstado(dados, origemLocal);
+
+    if (dados.fase) {
+      faseAnteriorRef.current = dados.fase;
+      setFase(dados.fase);
+    }
     if (dados.corAdmin) setCorAdmin(dados.corAdmin);
     if (dados.corConvidado) setCorConvidado(dados.corConvidado);
     if (dados.turnoCor) setTurnoCor(dados.turnoCor);
@@ -460,14 +533,18 @@ export default function XadrezGame({
     if (dados.placar) setPlacar(dados.placar);
     setSelecionada(null);
 
-    if (comAnimacao && dados.ultimaAnimacao) {
+    if (!dados.ultimaAnimacao) {
+      setUltimoLance(null);
+    } else if (comAnimacao) {
       dispararAnimacoes(dados.ultimaAnimacao);
     }
   };
 
   useEffect(() => {
-    const aoAtualizarJogo = (dados) => aplicarEstado(dados, true);
-    const aoSincronizarXadrez = (dados) => aplicarEstado(dados, false);
+    if (!socket) return;
+
+    const aoAtualizarJogo = (dados) => aplicarEstado(dados, true, false);
+    const aoSincronizarXadrez = (dados) => aplicarEstado(dados, false, false);
 
     socket.on('atualizar-jogo', aoAtualizarJogo);
     socket.on('estado-xadrez', aoSincronizarXadrez);
@@ -499,6 +576,9 @@ export default function XadrezGame({
 
   const escolherCorAdmin = (corEscolhida) => {
     if (!souAdmin || fase !== 'ESCOLHA_COR') return;
+    tocarSom('selecionar', { tom: corEscolhida === 'bege' ? 4 : 2 });
+    tocarSom('inicio-partida');
+
     const oposta = corEscolhida === 'preto' ? 'bege' : 'preto';
     // Na 1ª partida, o admin escolhe a cor e é o primeiro a jogar
     const gradeInicial = criarTabuleiroInicial(oposta, corEscolhida);
@@ -518,8 +598,8 @@ export default function XadrezGame({
       ultimaAnimacao: null,
     };
 
-    aplicarEstado(estadoInicial, false);
-    socket.emit('acao-jogo', { codigoSala, dados: estadoInicial });
+    aplicarEstado(estadoInicial, false, true);
+    socket?.emit('acao-jogo', { codigoSala, dados: estadoInicial });
   };
 
   const clicarCasa = (l, c) => {
@@ -539,11 +619,14 @@ export default function XadrezGame({
 
     if (pecaClicada && pecaClicada.cor === minhaCor) {
       if (legalidade.porOrigem.has(`${l},${c}`)) {
-        setSelecionada(
-          selecionada && selecionada.l === l && selecionada.c === c ? null : { l, c }
-        );
+        const desmarcando = selecionada && selecionada.l === l && selecionada.c === c;
+        tocarSom(desmarcando ? 'clique' : 'selecionar', { tom: 3 });
+        setSelecionada(desmarcando ? null : { l, c });
+      } else {
+        tocarSom('erro');
       }
-    } else {
+    } else if (selecionada) {
+      tocarSom('clique');
       setSelecionada(null);
     }
   };
@@ -580,6 +663,25 @@ export default function XadrezGame({
       }
     }
 
+    // Efeito sonoro imediato para o jogador que executou o lance
+    if (eliminada) {
+      tocarSom('acerto', { combo: 3 });
+    } else if (lance.tipo === 'roque' || lance.promocao) {
+      tocarSom('troca-papel');
+    } else {
+      tocarSom('peca-mover');
+    }
+
+    if (novaFase === 'JOGANDO' && proximoEmXeque) {
+      tocarSom('alerta');
+    }
+
+    const tipoLanceAnim = lance.promocao
+      ? 'promocao'
+      : lance.tipo === 'roque'
+      ? 'roque'
+      : 'normal';
+
     const novoEstado = {
       fase: novaFase,
       corAdmin,
@@ -593,17 +695,24 @@ export default function XadrezGame({
       motivoFim: novoMotivo,
       placar: novoPlacar,
       ultimaAnimacao: {
-        movimento: { paraL: lance.paraL, paraC: lance.paraC },
+        movimento: {
+          deL: lance.deL,
+          deC: lance.deC,
+          paraL: lance.paraL,
+          paraC: lance.paraC,
+        },
         eliminada,
+        tipoLance: tipoLanceAnim,
       },
     };
 
-    aplicarEstado(novoEstado, true);
-    socket.emit('acao-jogo', { codigoSala, dados: novoEstado });
+    aplicarEstado(novoEstado, true, true);
+    socket?.emit('acao-jogo', { codigoSala, dados: novoEstado });
   };
 
   const jogarNovamente = () => {
-    socket.emit('nova-rodada-xadrez', { codigoSala });
+    tocarSom('troca-papel');
+    socket?.emit('nova-rodada-xadrez', { codigoSala });
   };
 
   const nomeJogadorTurno =
@@ -621,7 +730,7 @@ export default function XadrezGame({
       : null;
 
   return (
-    <div className="min-h-screen bg-slate-900 text-white flex flex-col items-center justify-center p-4">
+    <div className="min-h-screen bg-slate-900 text-white flex flex-col items-center justify-center p-4 relative">
       <style>{`
         @keyframes xadrezMovePop {
           0% { transform: scale(0.82); }
@@ -644,12 +753,26 @@ export default function XadrezGame({
       <button
         type="button"
         onClick={voltarHome}
-        className="absolute top-4 left-4 flex items-center gap-2 text-slate-400 hover:text-white transition cursor-pointer"
+        className="absolute top-4 left-4 flex items-center gap-2 text-slate-400 hover:text-white transition cursor-pointer z-10"
       >
         <ArrowLeft size={20} /> Sair da Sala
       </button>
 
-      <div className="bg-slate-800 p-6 sm:p-8 rounded-2xl shadow-2xl max-w-2xl w-full border border-slate-700">
+      <button
+        type="button"
+        onClick={handleAlternarSom}
+        title={mudo ? 'Ativar trilha e efeitos sonoros' : 'Silenciar jogo'}
+        className="absolute top-4 right-4 flex items-center gap-1.5 bg-slate-800 hover:bg-slate-700 border border-slate-700 px-3 py-1.5 rounded-full text-xs text-slate-300 transition cursor-pointer z-10"
+      >
+        {mudo ? (
+          <VolumeX size={16} className="text-rose-400" />
+        ) : (
+          <Volume2 size={16} className="text-emerald-400" />
+        )}
+        <span className="hidden sm:inline">{mudo ? 'Mudo' : 'Som'}</span>
+      </button>
+
+      <div className="bg-slate-800 p-6 sm:p-8 rounded-2xl shadow-2xl max-w-2xl w-full border border-slate-700 mt-8 sm:mt-4">
         {/* Cabeçalho */}
         <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
           <h1 className="text-2xl sm:text-3xl font-bold text-emerald-400 flex items-center gap-2">
@@ -662,7 +785,10 @@ export default function XadrezGame({
             </span>
             <button
               type="button"
-              onClick={() => setMostrarRegra((v) => !v)}
+              onClick={() => {
+                tocarSom('clique');
+                setMostrarRegra((v) => !v);
+              }}
               className="flex items-center gap-1 bg-indigo-600/25 hover:bg-indigo-600/40 text-indigo-300 border border-indigo-500/40 px-3 py-1 rounded-full text-xs font-semibold transition cursor-pointer"
             >
               <Info size={14} /> {mostrarRegra ? 'Esconder Regra' : 'Regra Brasileira'}
@@ -700,7 +826,13 @@ export default function XadrezGame({
 
         {/* Placar */}
         <div className="grid grid-cols-3 gap-2.5 mb-5 text-xs">
-          <div className="bg-slate-900 border border-slate-700 rounded-xl p-2.5 text-center">
+          <div
+            className={`bg-slate-900 border rounded-xl p-2.5 text-center transition ${
+              fase === 'JOGANDO' && totalJogadores >= 2 && turnoCor === corAdmin
+                ? 'border-emerald-500/60'
+                : 'border-slate-700'
+            }`}
+          >
             <span className="text-slate-400 block">Admin ({corAdmin})</span>
             <strong className="text-xl text-emerald-400 font-mono">{placar.admin}</strong>
           </div>
@@ -708,7 +840,13 @@ export default function XadrezGame({
             <span className="text-slate-400 block">Empates</span>
             <strong className="text-xl text-slate-300 font-mono">{placar.empates}</strong>
           </div>
-          <div className="bg-slate-900 border border-slate-700 rounded-xl p-2.5 text-center">
+          <div
+            className={`bg-slate-900 border rounded-xl p-2.5 text-center transition ${
+              fase === 'JOGANDO' && totalJogadores >= 2 && turnoCor === corConvidado
+                ? 'border-amber-400/60'
+                : 'border-slate-700'
+            }`}
+          >
             <span className="text-slate-400 block">Convidado ({corConvidado})</span>
             <strong className="text-xl text-amber-400 font-mono">{placar.convidado}</strong>
           </div>
@@ -763,7 +901,13 @@ export default function XadrezGame({
         {/* ETAPA 2 E 3: TABULEIRO 8x8 */}
         {fase !== 'ESCOLHA_COR' && (
           <>
-            <div className="bg-slate-900 border border-slate-700 rounded-xl px-4 py-3 mb-4 flex flex-wrap items-center justify-between gap-2 text-xs sm:text-sm">
+            <div
+              className={`bg-slate-900 border rounded-xl px-4 py-3 mb-4 flex flex-wrap items-center justify-between gap-2 text-xs sm:text-sm transition-all duration-300 ${
+                meuTurno
+                  ? 'border-emerald-500/60 shadow-[0_0_20px_rgba(16,185,129,0.12)]'
+                  : 'border-slate-700'
+              }`}
+            >
               <div>
                 <span className="text-slate-400 text-[11px] block">Você</span>
                 <strong className="text-emerald-300">
@@ -775,11 +919,17 @@ export default function XadrezGame({
               <div className="text-right">
                 <span className="text-slate-400 text-[11px] block">Status</span>
                 {totalJogadores < 2 ? (
-                  <strong className="text-amber-400">Aguardando Convidado entrar...</strong>
+                  <strong className="text-amber-400 animate-pulse">
+                    Aguardando Convidado entrar...
+                  </strong>
                 ) : fase === 'FINALIZADO' ? (
                   <strong className="text-emerald-400">Partida encerrada</strong>
                 ) : (
-                  <strong className={meuTurno ? 'text-emerald-400' : 'text-slate-300'}>
+                  <strong
+                    className={
+                      meuTurno ? 'text-emerald-400 animate-pulse' : 'text-slate-300'
+                    }
+                  >
                     {meuTurno ? 'Sua vez de jogar!' : `Vez de ${nomeJogadorTurno}`}
                     {emXeque ? ' · XEQUE!' : ''}
                   </strong>
@@ -788,13 +938,13 @@ export default function XadrezGame({
             </div>
 
             {fase === 'JOGANDO' && totalJogadores >= 2 && emXeque && (
-              <div className="mb-3 bg-rose-500/15 border border-rose-400/50 text-rose-200 text-xs rounded-xl px-3.5 py-2 text-center font-semibold">
+              <div className="mb-3 bg-rose-500/15 border border-rose-400/50 text-rose-200 text-xs rounded-xl px-3.5 py-2 text-center font-semibold animate-pulse">
                 Xeque! O rei de {nomeJogadorTurno} está ameaçado e precisa sair do xeque.
               </div>
             )}
 
             {/* Tabuleiro 8x8 */}
-            <div className="aspect-square max-w-md mx-auto bg-slate-950 p-2 rounded-xl border border-slate-700 grid grid-cols-8 grid-rows-8 gap-0.5 select-none mb-5">
+            <div className="aspect-square max-w-md mx-auto bg-slate-950 p-2 rounded-xl border border-slate-700 grid grid-cols-8 grid-rows-8 gap-0.5 select-none mb-5 shadow-inner">
               {grade.map((linha, l) =>
                 linha.map((peca, c) => {
                   const casaClara = (l + c) % 2 === 0;
@@ -812,6 +962,11 @@ export default function XadrezGame({
                   const reiEmPerigo =
                     posReiEmXeque && posReiEmXeque.l === l && posReiEmXeque.c === c;
 
+                  const ehOrigemUltimoLance =
+                    ultimoLance && ultimoLance.deL === l && ultimoLance.deC === c;
+                  const ehDestinoUltimoLance =
+                    ultimoLance && ultimoLance.paraL === l && ultimoLance.paraC === c;
+
                   const isAnimMov =
                     animMovimento && animMovimento.paraL === l && animMovimento.paraC === c;
                   const isEliminadaAqui =
@@ -825,11 +980,19 @@ export default function XadrezGame({
                       disabled={!lanceDestino && !podeSelecionarOrigem}
                       className={`relative flex items-center justify-center rounded-sm transition ${
                         reiEmPerigo
-                          ? 'bg-rose-700/80 ring-2 ring-rose-400'
+                          ? 'bg-rose-700/85 ring-2 ring-rose-400 animate-pulse'
                           : estaSelecionada
                           ? 'bg-emerald-800/85 ring-2 ring-emerald-400 z-10'
                           : lanceDestino
                           ? 'bg-amber-800/60 hover:bg-amber-700/70 ring-1 ring-amber-300/60 cursor-pointer'
+                          : ehDestinoUltimoLance
+                          ? casaClara
+                            ? 'bg-amber-200 ring-1 ring-amber-400/70'
+                            : 'bg-emerald-800/75 ring-1 ring-amber-400/70'
+                          : ehOrigemUltimoLance
+                          ? casaClara
+                            ? 'bg-amber-200/70'
+                            : 'bg-emerald-900/85'
                           : podeSelecionarOrigem
                           ? casaClara
                             ? 'bg-stone-300 hover:bg-stone-200 cursor-pointer'
@@ -870,9 +1033,9 @@ export default function XadrezGame({
                             peca.cor === 'preto'
                               ? 'bg-zinc-900 text-zinc-100 border border-zinc-500 shadow-md'
                               : 'bg-amber-100 text-amber-950 border border-amber-500 shadow-md'
-                          } ${lanceDestino?.tipo === 'captura' ? 'ring-2 ring-rose-500' : ''} ${
-                            isAnimMov ? 'anim-xadrez-mov' : ''
-                          }`}
+                          } ${podeSelecionarOrigem ? 'hover:scale-105' : ''} ${
+                            lanceDestino?.tipo === 'captura' ? 'ring-2 ring-rose-500' : ''
+                          } ${isAnimMov ? 'anim-xadrez-mov' : ''}`}
                         >
                           {simboloPeca(peca.tipo)}
                         </span>
@@ -885,9 +1048,9 @@ export default function XadrezGame({
 
             {/* Mensagem de quem ganhou */}
             {fase === 'FINALIZADO' && (
-              <div className="bg-slate-900 border border-emerald-500/40 rounded-xl p-4 text-center space-y-3">
+              <div className="bg-slate-900 border border-emerald-500/40 rounded-xl p-4 text-center space-y-3 shadow-[0_0_24px_rgba(16,185,129,0.14)]">
                 <div className="flex items-center justify-center gap-2 text-base font-bold text-amber-300">
-                  <Trophy size={22} className="text-amber-400 shrink-0" />
+                  <Trophy size={22} className="text-amber-400 shrink-0 animate-bounce" />
                   <span>{mensagemVencedor}</span>
                 </div>
                 {motivoFim && <p className="text-xs text-slate-400">{motivoFim}</p>}

@@ -11,7 +11,10 @@ import {
   Sparkles,
   Medal,
   Eraser,
+  Volume2,
+  VolumeX,
 } from 'lucide-react';
+import { iniciarTrilha, pararTrilha, tocarSom, alternarMudo, estaMudo } from '../../utils/audio';
 
 const LETRAS_ALEATORIAS_BR = 'ABCDEFGHIJKLMNOPQRSTUVWXYZÇÃÉÓ';
 
@@ -198,6 +201,7 @@ export default function CacaPalavraGame({
   const [classificacao, setClassificacao] = useState([]); // [{ pos, id, nome, encontradasCount, totalPalavras, tempoMs }]
   const [vencedorInfo, setVencedorInfo] = useState(null); // { id, nome, tempoMs }
   const [placar, setPlacar] = useState({}); // { [nome]: vitorias }
+  const [mudo, setMudo] = useState(() => estaMudo());
 
   // 8 campos de digitação do Admin
   const [camposAdmin, setCamposAdmin] = useState(Array(8).fill(''));
@@ -208,12 +212,42 @@ export default function CacaPalavraGame({
   const [celulaAncora, setCelulaAncora] = useState(null); // { l, c }
   const [celulaHover, setCelulaHover] = useState(null); // { l, c }
   const arrastandoRef = useRef(false);
+  const ultimoComprimentoArrasteRef = useRef(0);
+  const vencedorAnteriorIdRef = useRef(null);
 
   // Animações intuitivas de acerto e erro
   const [animAcerto, setAnimAcerto] = useState(null); // { palavra, celulasKeys: Set, key }
   const [animErro, setAnimErro] = useState(null); // { texto, celulasKeys: Set, key }
 
-  const souAdmin = lider ? lider === socket.id : totalJogadores === 1;
+  const souAdmin = lider ? lider === socket?.id : totalJogadores === 1;
+
+  // Trilha sonora própria do Caça-Palavras
+  useEffect(() => {
+    iniciarTrilha('caca-palavra');
+    return () => pararTrilha();
+  }, []);
+
+  // Som quando alguém fecha o 1º lugar na rodada
+  useEffect(() => {
+    const novoVencedorId = vencedorInfo?.id || null;
+    if (novoVencedorId && vencedorAnteriorIdRef.current !== novoVencedorId) {
+      if (novoVencedorId === socket?.id) {
+        tocarSom('vitoria');
+      } else {
+        tocarSom('alerta');
+      }
+    }
+    vencedorAnteriorIdRef.current = novoVencedorId;
+  }, [vencedorInfo, socket]);
+
+  const handleAlternarSom = () => {
+    const novoEstadoMudo = alternarMudo();
+    setMudo(novoEstadoMudo);
+    if (!novoEstadoMudo) {
+      iniciarTrilha('caca-palavra');
+      tocarSom('clique');
+    }
+  };
 
   const aplicarEstado = (dados) => {
     if (!dados) return;
@@ -223,6 +257,8 @@ export default function CacaPalavraGame({
           setMinhasEncontradas([]);
           setCelulaAncora(null);
           setCelulaHover(null);
+        } else if (dados.fase === 'JOGANDO' && faseAnterior === 'CONFIGURANDO_PALAVRAS') {
+          tocarSom('inicio-partida');
         }
         return dados.fase;
       });
@@ -235,7 +271,7 @@ export default function CacaPalavraGame({
     if (dados.progressoJogadores) {
       setProgressoJogadores(dados.progressoJogadores);
       // Restaura as palavras já encontradas pelo próprio jogador em caso de reconexão
-      const meuProg = dados.progressoJogadores[socket.id];
+      const meuProg = dados.progressoJogadores[socket?.id];
       if (meuProg && Array.isArray(meuProg.encontradas) && Array.isArray(dados.posicoesPalavras)) {
         setMinhasEncontradas((atual) => {
           if (atual.length >= meuProg.encontradas.length) return atual;
@@ -257,6 +293,7 @@ export default function CacaPalavraGame({
   };
 
   useEffect(() => {
+    if (!socket) return;
     const aoAtualizarJogo = (dados) => aplicarEstado(dados);
     const aoSincronizar = (dados) => aplicarEstado(dados);
 
@@ -280,6 +317,7 @@ export default function CacaPalavraGame({
         }
       }
       arrastandoRef.current = false;
+      ultimoComprimentoArrasteRef.current = 0;
     };
     window.addEventListener('pointerup', aoSoltarGlobal);
     return () => window.removeEventListener('pointerup', aoSoltarGlobal);
@@ -294,6 +332,7 @@ export default function CacaPalavraGame({
   };
 
   const limparCamposAdmin = () => {
+    tocarSom('clique');
     setCamposAdmin(Array(8).fill(''));
     setAvisoLocal('');
   };
@@ -304,6 +343,7 @@ export default function CacaPalavraGame({
 
     const totalNaSala = Math.max(totalJogadores, jogadores.length);
     if (totalNaSala < 2) {
+      tocarSom('erro');
       setAvisoLocal('São necessários pelo menos 2 jogadores na sala para iniciar.');
       return;
     }
@@ -315,6 +355,7 @@ export default function CacaPalavraGame({
     const unicas = [...new Set(limpas)];
 
     if (unicas.length < 2) {
+      tocarSom('erro');
       setAvisoLocal('Preencha pelo menos 2 palavras válidas (mínimo 2 letras cada) nos campos acima.');
       return;
     }
@@ -327,7 +368,7 @@ export default function CacaPalavraGame({
     setCelulaHover(null);
     setAvisoLocal('');
 
-    socket.emit('iniciar-caca-palavra', {
+    socket?.emit('iniciar-caca-palavra', {
       codigoSala,
       palavrasAlvo: unicas,
       grade: novaGrade,
@@ -387,15 +428,22 @@ export default function CacaPalavraGame({
       setMinhasEncontradas(novasEncontradas);
       dispararAnimacaoAcerto(palavraCorrespondente, caminho);
 
+      if (novasEncontradas.length === palavrasAlvo.length) {
+        tocarSom('vitoria');
+      } else {
+        tocarSom('acerto', { combo: novasEncontradas.length });
+      }
+
       const tempoDecorrido = inicioRodadaTs ? Math.max(500, Date.now() - inicioRodadaTs) : 1000;
 
-      socket.emit('progresso-caca-palavra', {
+      socket?.emit('progresso-caca-palavra', {
         codigoSala,
         palavra: palavraCorrespondente,
         encontradas: novasEncontradas.map((e) => e.palavra),
         tempoMs: tempoDecorrido,
       });
     } else {
+      tocarSom('erro');
       const jaTinhaSidoEncontrada = palavrasAlvo.find(
         (alvo) =>
           jaEncontradasSet.has(alvo) && (alvo === textoDireto || alvo === textoInvertido)
@@ -419,6 +467,7 @@ export default function CacaPalavraGame({
     // Suporta dois cliques (clica no início, depois clica no fim)
     if (celulaAncora && !arrastandoRef.current) {
       if (celulaAncora.l === l && celulaAncora.c === c) {
+        tocarSom('clique');
         setCelulaAncora(null);
         setCelulaHover(null);
         return;
@@ -428,6 +477,8 @@ export default function CacaPalavraGame({
     }
 
     arrastandoRef.current = true;
+    ultimoComprimentoArrasteRef.current = 1;
+    tocarSom('selecionar', { tom: 1 });
     setCelulaAncora({ l, c });
     setCelulaHover({ l, c });
   };
@@ -435,6 +486,11 @@ export default function CacaPalavraGame({
   const aoEntrarCelula = (l, c) => {
     if (arrastandoRef.current && celulaAncora) {
       setCelulaHover({ l, c });
+      const linha = calcularLinhaCelulas(celulaAncora, { l, c });
+      if (linha.length > 1 && linha.length !== ultimoComprimentoArrasteRef.current) {
+        ultimoComprimentoArrasteRef.current = linha.length;
+        tocarSom('selecionar', { tom: Math.min(12, linha.length) });
+      }
     } else if (celulaAncora) {
       setCelulaHover({ l, c });
     }
@@ -442,7 +498,8 @@ export default function CacaPalavraGame({
 
   const novaRodada = () => {
     if (!souAdmin) return;
-    socket.emit('nova-rodada-caca-palavra', { codigoSala });
+    tocarSom('troca-papel');
+    socket?.emit('nova-rodada-caca-palavra', { codigoSala });
   };
 
   // Mapa rápido de células destacadas por palavras já encontradas
@@ -505,11 +562,11 @@ export default function CacaPalavraGame({
   );
 
   return (
-    <div className="min-h-screen bg-slate-900 text-white flex flex-col items-center justify-center p-4">
+    <div className="min-h-screen bg-slate-900 text-white flex flex-col items-center justify-center p-4 relative">
       <style>{`
         @keyframes cacaAcertoPop {
           0% { transform: scale(0.8); box-shadow: 0 0 0 0 rgba(52, 211, 153, 0.75); }
-          55% { transform: scale(1.14); box-shadow: 0 0 18px 4px rgba(52, 211, 153, 0.5); }
+          55% { transform: scale(1.16); box-shadow: 0 0 20px 5px rgba(52, 211, 153, 0.55); }
           100% { transform: scale(1); box-shadow: 0 0 0 0 rgba(52, 211, 153, 0); }
         }
         @keyframes cacaErroShake {
@@ -530,12 +587,22 @@ export default function CacaPalavraGame({
       <button
         type="button"
         onClick={voltarHome}
-        className="absolute top-4 left-4 flex items-center gap-2 text-slate-400 hover:text-white transition cursor-pointer"
+        className="absolute top-4 left-4 flex items-center gap-2 text-slate-400 hover:text-white transition cursor-pointer z-10"
       >
         <ArrowLeft size={20} /> Sair da Sala
       </button>
 
-      <div className="bg-slate-800 p-5 sm:p-7 rounded-2xl shadow-2xl max-w-5xl w-full border border-slate-700">
+      <button
+        type="button"
+        onClick={handleAlternarSom}
+        title={mudo ? 'Ativar trilha e efeitos sonoros' : 'Silenciar jogo'}
+        className="absolute top-4 right-4 flex items-center gap-1.5 bg-slate-800 hover:bg-slate-700 border border-slate-700 px-3 py-1.5 rounded-full text-xs text-slate-300 transition cursor-pointer z-10"
+      >
+        {mudo ? <VolumeX size={16} className="text-rose-400" /> : <Volume2 size={16} className="text-emerald-400" />}
+        <span className="hidden sm:inline">{mudo ? 'Mudo' : 'Som'}</span>
+      </button>
+
+      <div className="bg-slate-800 p-5 sm:p-7 rounded-2xl shadow-2xl max-w-5xl w-full border border-slate-700 mt-8 sm:mt-4">
         {/* Cabeçalho */}
         <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
           <h1 className="text-2xl sm:text-3xl font-bold text-emerald-400 flex items-center gap-2">
@@ -632,9 +699,9 @@ export default function CacaPalavraGame({
           <div className="space-y-5">
             {/* Banner de Vitória quando o 1º jogador termina */}
             {vencedorInfo && (
-              <div className="bg-slate-900 border-2 border-amber-400/70 rounded-2xl p-4 text-center space-y-2 shadow-lg">
+              <div className="bg-slate-900 border-2 border-amber-400/75 rounded-2xl p-4 text-center space-y-2 shadow-[0_0_25px_rgba(251,191,36,0.2)]">
                 <div className="flex items-center justify-center gap-2 text-base sm:text-lg font-extrabold text-amber-300">
-                  <Trophy size={24} className="text-amber-400 shrink-0" />
+                  <Trophy size={24} className="text-amber-400 shrink-0 animate-bounce" />
                   <span>
                     {vencedorInfo.nome} terminou primeiro e venceu a rodada! (
                     {formatarTempo(vencedorInfo.tempoMs)})
@@ -742,9 +809,9 @@ export default function CacaPalavraGame({
                       return (
                         <span
                           key={palavra}
-                          className={`px-2.5 py-1 rounded-lg font-mono text-xs font-bold border transition ${
+                          className={`px-2.5 py-1 rounded-lg font-mono text-xs font-bold border transition duration-300 ${
                             achou
-                              ? 'bg-emerald-500/20 border-emerald-400/60 text-emerald-300 line-through'
+                              ? 'bg-emerald-500/20 border-emerald-400/60 text-emerald-300 line-through scale-95'
                               : 'bg-slate-800 border-slate-700 text-slate-200'
                           }`}
                         >
@@ -774,7 +841,7 @@ export default function CacaPalavraGame({
                         <div
                           key={item.id}
                           className={`py-2 px-2 flex items-center justify-between gap-2 ${
-                            item.id === socket.id ? 'bg-slate-800/70 rounded-lg' : ''
+                            item.id === socket?.id ? 'bg-slate-800/70 rounded-lg' : ''
                           }`}
                         >
                           <div className="flex items-center gap-2 min-w-0">
@@ -791,7 +858,7 @@ export default function CacaPalavraGame({
                             </span>
                             <div className="truncate">
                               <span className="font-semibold text-slate-200 block truncate">
-                                {item.nome} {item.id === socket.id ? '(Você)' : ''}
+                                {item.nome} {item.id === socket?.id ? '(Você)' : ''}
                               </span>
                               <span className="text-[11px] text-slate-400">
                                 {terminou

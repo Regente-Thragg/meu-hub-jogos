@@ -12,9 +12,11 @@ import {
   Layers,
   RefreshCw,
   Volume2,
+  VolumeX,
   Crown,
 } from 'lucide-react';
 import CartaUno from './CartaUno';
+import { iniciarTrilha, pararTrilha, tocarSom, alternarMudo, estaMudo } from '../../utils/audio';
 
 // =====================================================================
 // CONSTANTES E CONFIGURAÇÕES DO BARALHO OFICIAL DE UNO (108 CARTAS)
@@ -286,7 +288,7 @@ function BracoEMaoDireitaAnimada({
           <div className="absolute -right-11 sm:-right-12 -top-4 w-11 h-11 sm:w-12 sm:h-12 drop-shadow-[0_6px_8px_rgba(0,0,0,0.55)] anim-mao-esticar">
             {cartaNaMao && (
               <div className="absolute left-5 top-1 z-0 anim-carta-na-mao">
-                <CartaUno carta={cartaNaMao} tamanho="xs" disabled />
+                <CartaUno carta={cartaNaMao} tamanho="xs" disabled comSom={false} />
               </div>
             )}
             <SvgMaoCartunesca className="w-full h-full relative z-10" />
@@ -358,14 +360,41 @@ export default function UnoGame({
   const [classificacao, setClassificacao] = useState([]);
   const [placarGeral, setPlacarGeral] = useState({});
   const [avisoLocal, setAvisoLocal] = useState('');
+  const [mudo, setMudo] = useState(() => estaMudo());
 
   // Estados de animação intuitiva (acerto, erro e esticada da mão até a mesa)
   const [bannerJogada, setBannerJogada] = useState(null);
   const [jogadaAnimada, setJogadaAnimada] = useState(null); // { autorId, autorNome, carta, key }
   const [cartaArremessada, setCartaArremessada] = useState(null);
   const ultimoAnimTsRef = useRef(null);
+  const totalNaSalaAnteriorRef = useRef(0);
+  const direcaoAnteriorRef = useRef(1);
 
-  const souAdmin = lider ? lider === socket.id : totalJogadores === 1;
+  const souAdmin = lider ? lider === socket?.id : totalJogadores === 1;
+  const totalNaSala = Math.max(totalJogadores, jogadores.length);
+
+  // Trilha sonora própria do UNO Oficial
+  useEffect(() => {
+    iniciarTrilha('uno');
+    return () => pararTrilha();
+  }, []);
+
+  // Som discreto quando um novo jogador entra na sala
+  useEffect(() => {
+    if (totalNaSalaAnteriorRef.current > 0 && totalNaSala > totalNaSalaAnteriorRef.current) {
+      tocarSom('entrada');
+    }
+    totalNaSalaAnteriorRef.current = totalNaSala;
+  }, [totalNaSala]);
+
+  const handleAlternarSom = () => {
+    const novoMudo = alternarMudo();
+    setMudo(novoMudo);
+    if (!novoMudo) {
+      iniciarTrilha('uno');
+      tocarSom('clique');
+    }
+  };
 
   const dispararAnimacaoFeedback = (anim) => {
     if (!anim || !anim.texto) return;
@@ -373,6 +402,22 @@ export default function UnoGame({
     if (anim.ts) ultimoAnimTsRef.current = anim.ts;
 
     const animKey = anim.ts || Date.now() + Math.random();
+
+    // Efeitos sonoros sincronizados com o resultado da jogada
+    if (anim.tipo === 'erro') {
+      tocarSom('erro');
+    } else if (anim.tipo === 'uno') {
+      tocarSom('alerta');
+    } else if (anim.tipo === 'acerto') {
+      const tipoCarta = anim.carta?.tipo;
+      if (tipoCarta === 'mais2' || tipoCarta === 'coringa4') {
+        tocarSom('acerto', { combo: 5 });
+      } else if (tipoCarta === 'inverter' || tipoCarta === 'bloquear') {
+        tocarSom('troca-papel');
+      } else {
+        tocarSom('acerto', { combo: 2 });
+      }
+    }
 
     setBannerJogada({
       tipo: anim.tipo || 'acerto',
@@ -395,6 +440,7 @@ export default function UnoGame({
       // Dispara o pouso da carta na mesa exatamente no ápice em que a mão esticada solta a carta
       setTimeout(() => {
         if (anim.carta) {
+          tocarSom('peca-mover');
           setCartaArremessada({
             carta: anim.carta,
             autorNome: anim.autorNome || '',
@@ -417,7 +463,21 @@ export default function UnoGame({
 
   const aplicarEstadoServidor = (dados) => {
     if (!dados) return;
-    if (dados.fase) setFase(dados.fase);
+
+    if (dados.fase) {
+      setFase((faseAnterior) => {
+        if (dados.fase !== faseAnterior) {
+          if (dados.fase === 'JOGANDO' && faseAnterior === 'AGUARDANDO_INICIO') {
+            tocarSom('inicio-partida');
+          } else if (dados.fase === 'FINALIZADO' && Array.isArray(dados.classificacao) && dados.classificacao.length > 0) {
+            const primeiro = dados.classificacao[0];
+            tocarSom(primeiro.id === socket?.id ? 'vitoria' : 'derrota');
+          }
+        }
+        return dados.fase;
+      });
+    }
+
     if (Array.isArray(dados.jogadores)) setJogadores(dados.jogadores);
     if (dados.maos) setMaos(dados.maos);
     if (typeof dados.monteCount === 'number') {
@@ -427,7 +487,12 @@ export default function UnoGame({
     }
     if (dados.cartaTopo !== undefined) setCartaTopo(dados.cartaTopo);
     if (dados.corAtiva) setCorAtiva(dados.corAtiva);
-    if (dados.direcao === 1 || dados.direcao === -1) setDirecao(dados.direcao);
+    if (dados.direcao === 1 || dados.direcao === -1) {
+      if (direcaoAnteriorRef.current !== dados.direcao) {
+        direcaoAnteriorRef.current = dados.direcao;
+      }
+      setDirecao(dados.direcao);
+    }
     if (typeof dados.turnoIndex === 'number') setTurnoIndex(dados.turnoIndex);
     if (typeof dados.aguardandoCor === 'boolean') setAguardandoCor(dados.aguardandoCor);
     if (typeof dados.comprouNaVez === 'boolean') setComprouNaVez(dados.comprouNaVez);
@@ -439,10 +504,15 @@ export default function UnoGame({
   };
 
   useEffect(() => {
+    if (!socket) return;
+
     const aoAtualizarJogo = (dados) => aplicarEstadoServidor(dados);
     const aoEstadoUno = (dados) => aplicarEstadoServidor(dados);
     const aoErro = ({ mensagem }) => {
-      if (mensagem) setAvisoLocal(mensagem);
+      if (mensagem) {
+        tocarSom('erro');
+        setAvisoLocal(mensagem);
+      }
     };
 
     socket.on('atualizar-jogo', aoAtualizarJogo);
@@ -462,10 +532,9 @@ export default function UnoGame({
   // DADOS DERIVADOS DA PARTIDA
   // =====================================================================
   const jogadorDaVez = jogadores[turnoIndex] || null;
-  const minhaVez = fase === 'JOGANDO' && jogadorDaVez?.id === socket.id;
-  const minhaMao = maos[socket.id] || [];
-  const meuJogador = jogadores.find((j) => j.id === socket.id) || null;
-  const totalNaSala = Math.max(totalJogadores, jogadores.length);
+  const minhaVez = fase === 'JOGANDO' && jogadorDaVez?.id === socket?.id;
+  const minhaMao = maos[socket?.id] || [];
+  const meuJogador = jogadores.find((j) => j.id === socket?.id) || null;
 
   // Quem começa a próxima partida (1ª = Admin; seguintes = ordem de chegada)
   const indiceProximoInicial =
@@ -477,7 +546,7 @@ export default function UnoGame({
   const assentosMesaRedonda = useMemo(() => {
     const n = jogadores.length;
     if (n === 0) return [];
-    const meuIdx = jogadores.findIndex((j) => j.id === socket.id);
+    const meuIdx = jogadores.findIndex((j) => j.id === socket?.id);
     const offsetBase = meuIdx >= 0 ? meuIdx : 0;
 
     return jogadores.map((jog, idxReal) => {
@@ -502,7 +571,7 @@ export default function UnoGame({
         qtdCartas: (maos[jog.id] || []).length,
       };
     });
-  }, [jogadores, maos, socket.id]);
+  }, [jogadores, maos, socket?.id]);
 
   // =====================================================================
   // AÇÕES DO JOGADOR E DO ADMIN
@@ -510,68 +579,79 @@ export default function UnoGame({
   const iniciarPartidaAdmin = () => {
     if (!souAdmin) return;
     if (totalNaSala < 2) {
+      tocarSom('erro');
       setAvisoLocal('São necessários pelo menos 2 jogadores na sala para iniciar.');
       return;
     }
     const baralho = criarBaralhoUno108();
-    socket.emit('iniciar-uno', { codigoSala, baralho });
+    socket?.emit('iniciar-uno', { codigoSala, baralho });
   };
 
   const jogarCarta = (carta) => {
     if (!minhaVez) {
+      tocarSom('erro');
       setAvisoLocal('Aguarde a sua vez para jogar uma carta!');
       return;
     }
     if (aguardandoCor) {
+      tocarSom('erro');
       setAvisoLocal('Escolha primeiro a cor do Coringa!');
       return;
     }
     setAvisoLocal('');
-    socket.emit('jogar-carta-uno', { codigoSala, cartaId: carta.id });
+    socket?.emit('jogar-carta-uno', { codigoSala, cartaId: carta.id });
   };
 
-  const escolherCorCoringa = (corEscolhida) => {
+  const escolherCorCoringa = (corEscolhida, idxCor = 0) => {
     if (!minhaVez || !aguardandoCor) return;
-    socket.emit('escolher-cor-uno', { codigoSala, cor: corEscolhida });
+    tocarSom('selecionar', { tom: idxCor + 2 });
+    socket?.emit('escolher-cor-uno', { codigoSala, cor: corEscolhida });
   };
 
   const comprarCartaMonte = () => {
     if (!minhaVez) {
+      tocarSom('erro');
       setAvisoLocal('Você só pode comprar cartas na sua vez!');
       return;
     }
     if (aguardandoCor) {
+      tocarSom('erro');
       setAvisoLocal('Escolha primeiro a cor do Coringa!');
       return;
     }
     if (comprouNaVez) {
+      tocarSom('erro');
       setAvisoLocal('Você já comprou uma carta nesta rodada. Jogue ou passe a vez.');
       return;
     }
+    tocarSom('troca-papel');
     setAvisoLocal('');
-    socket.emit('comprar-carta-uno', { codigoSala });
+    socket?.emit('comprar-carta-uno', { codigoSala });
   };
 
   const passarVez = () => {
     if (!minhaVez || !comprouNaVez || aguardandoCor) return;
-    socket.emit('passar-vez-uno', { codigoSala });
+    tocarSom('clique');
+    socket?.emit('passar-vez-uno', { codigoSala });
   };
 
   const gritarUno = () => {
     if (!meuJogador || meuJogador.finalizado) return;
-    socket.emit('gritar-uno', { codigoSala });
+    tocarSom('alerta');
+    socket?.emit('gritar-uno', { codigoSala });
   };
 
   const iniciarNovaPartidaAdmin = () => {
     if (!souAdmin) return;
+    tocarSom('troca-papel');
     const baralho = criarBaralhoUno108();
-    socket.emit('nova-rodada-uno', { codigoSala, baralho });
+    socket?.emit('nova-rodada-uno', { codigoSala, baralho });
   };
 
   const infoCorAtual = CORES_UNO[corAtiva] || CORES_UNO.vermelho;
 
   return (
-    <div className="min-h-screen bg-slate-900 text-white flex flex-col items-center justify-center p-3 sm:p-4">
+    <div className="min-h-screen bg-slate-900 text-white flex flex-col items-center justify-center p-3 sm:p-4 relative">
       <style>{`
         :root {
           --alcance-braco-uno: clamp(96px, 24vw, 165px);
@@ -592,6 +672,10 @@ export default function UnoGame({
           0% { transform: scale(1.18) rotate(-8deg); opacity: 0.85; }
           60% { transform: scale(0.96) rotate(3deg); opacity: 1; }
           100% { transform: scale(1) rotate(0deg); opacity: 1; }
+        }
+        @keyframes unoOndaMesa {
+          0% { transform: scale(0.7); opacity: 0.85; }
+          100% { transform: scale(1.65); opacity: 0; }
         }
         /* Parte 2 do braço direito (cor de pele): sai da base, estica até a mesa e recolhe */
         @keyframes unoBracoEsticaRecolhe {
@@ -624,6 +708,9 @@ export default function UnoGame({
         .anim-uno-carta-mesa {
           animation: unoCartaVoando 0.4s cubic-bezier(0.22, 1, 0.36, 1);
         }
+        .anim-uno-onda-mesa {
+          animation: unoOndaMesa 0.65s ease-out forwards;
+        }
         .anim-braco-esticar {
           animation: unoBracoEsticaRecolhe 1.1s cubic-bezier(0.25, 1, 0.35, 1) forwards;
         }
@@ -641,6 +728,20 @@ export default function UnoGame({
         className="absolute top-4 left-4 flex items-center gap-2 text-slate-400 hover:text-white transition cursor-pointer z-20"
       >
         <ArrowLeft size={20} /> Sair da Sala
+      </button>
+
+      <button
+        type="button"
+        onClick={handleAlternarSom}
+        title={mudo ? 'Ativar trilha e efeitos sonoros' : 'Silenciar jogo'}
+        className="absolute top-4 right-4 flex items-center gap-1.5 bg-slate-800 hover:bg-slate-700 border border-slate-700 px-3 py-1.5 rounded-full text-xs text-slate-300 transition cursor-pointer z-20"
+      >
+        {mudo ? (
+          <VolumeX size={16} className="text-rose-400" />
+        ) : (
+          <Volume2 size={16} className="text-emerald-400" />
+        )}
+        <span className="hidden sm:inline">{mudo ? 'Mudo' : 'Som'}</span>
       </button>
 
       <div className="bg-slate-800 p-4 sm:p-6 rounded-2xl shadow-2xl max-w-6xl w-full border border-slate-700 mt-8 sm:mt-4">
@@ -697,7 +798,7 @@ export default function UnoGame({
                   <div
                     key={j.id}
                     className={`rounded-xl p-3 border flex items-center justify-between gap-2 ${
-                      j.id === socket.id
+                      j.id === socket?.id
                         ? 'bg-emerald-500/15 border-emerald-400/60'
                         : 'bg-slate-800 border-slate-700'
                     }`}
@@ -707,7 +808,7 @@ export default function UnoGame({
                         Chegada #{j.ordemChegada || idx + 1}
                       </span>
                       <strong className="text-sm text-slate-100 truncate block">
-                        {j.nome} {j.id === socket.id ? '(Você)' : ''}
+                        {j.nome} {j.id === socket?.id ? '(Você)' : ''}
                       </strong>
                     </div>
                     {ehInicial && (
@@ -728,24 +829,29 @@ export default function UnoGame({
               <CartaUno
                 carta={{ id: 'demo-1', cor: 'vermelho', tipo: 'numero', valor: '7' }}
                 tamanho="sm"
+                onClick={() => {}}
               />
               <CartaUno
                 carta={{ id: 'demo-2', cor: 'azul', tipo: 'mais2', valor: '+2' }}
                 tamanho="sm"
+                onClick={() => {}}
               />
               <CartaUno
                 carta={{ id: 'demo-3', cor: 'verde', tipo: 'inverter', valor: 'inverter' }}
                 tamanho="sm"
+                onClick={() => {}}
               />
               <CartaUno
                 carta={{ id: 'demo-4', cor: 'amarelo', tipo: 'bloquear', valor: 'bloquear' }}
                 tamanho="sm"
+                onClick={() => {}}
               />
               <CartaUno
                 carta={{ id: 'demo-5', cor: 'preto', tipo: 'coringa4', valor: 'coringa4' }}
                 tamanho="sm"
+                onClick={() => {}}
               />
-              <CartaUno verso tamanho="sm" />
+              <CartaUno verso tamanho="sm" onClick={() => {}} />
             </div>
 
             {/* Botão exclusivo do Admin para iniciar */}
@@ -779,9 +885,9 @@ export default function UnoGame({
           <div className="space-y-4">
             {/* Banner de Vitória Final (quando resta apenas 1 jogador com cartas) */}
             {fase === 'FINALIZADO' && classificacao.length > 0 && (
-              <div className="bg-slate-900 border-2 border-amber-400/70 rounded-2xl p-4 text-center space-y-2.5 shadow-lg">
+              <div className="bg-slate-900 border-2 border-amber-400/70 rounded-2xl p-4 text-center space-y-2.5 shadow-[0_0_25px_rgba(251,191,36,0.18)]">
                 <div className="flex items-center justify-center gap-2 text-base sm:text-xl font-extrabold text-amber-300">
-                  <Trophy size={26} className="text-amber-400 shrink-0" />
+                  <Trophy size={26} className="text-amber-400 shrink-0 animate-bounce" />
                   <span>
                     {classificacao[0].nome} terminou em 1º lugar e venceu a partida!
                   </span>
@@ -900,15 +1006,15 @@ export default function UnoGame({
                           {/* Efeito de pilha 3D no monte */}
                           {monteCount > 2 && (
                             <div className="absolute -top-1.5 -left-1.5 opacity-70 pointer-events-none">
-                              <CartaUno verso tamanho="md" />
+                              <CartaUno verso tamanho="md" comSom={false} />
                             </div>
                           )}
                           {monteCount > 1 && (
                             <div className="absolute -top-0.5 -left-0.5 opacity-85 pointer-events-none">
-                              <CartaUno verso tamanho="md" />
+                              <CartaUno verso tamanho="md" comSom={false} />
                             </div>
                           )}
-                          <CartaUno verso tamanho="md" />
+                          <CartaUno verso tamanho="md" comSom={false} />
                         </button>
 
                         <span className="bg-slate-950/90 border border-slate-700 px-2.5 py-0.5 rounded-full text-[11px] font-mono font-bold text-amber-300 flex items-center gap-1 shadow">
@@ -919,6 +1025,12 @@ export default function UnoGame({
                       {/* DESCARTE (CARTA ATUAL NA MESA) */}
                       <div className="flex flex-col items-center gap-1.5 relative">
                         <div className="relative">
+                          {cartaArremessada && (
+                            <div
+                              key={`onda-${cartaArremessada.key}`}
+                              className={`absolute inset-0 rounded-xl border-4 ${infoCorAtual.border} pointer-events-none anim-uno-onda-mesa`}
+                            />
+                          )}
                           {cartaTopo ? (
                             <div
                               key={cartaArremessada?.key || cartaTopo.id}
@@ -929,6 +1041,7 @@ export default function UnoGame({
                                 tamanho="md"
                                 corAtiva={corAtiva}
                                 disabled
+                                comSom={false}
                               />
                             </div>
                           ) : (
@@ -950,7 +1063,7 @@ export default function UnoGame({
                     {assentosMesaRedonda.map((assento) => {
                       const ehVezDele =
                         fase === 'JOGANDO' && jogadorDaVez?.id === assento.id;
-                      const ehEu = assento.id === socket.id;
+                      const ehEu = assento.id === socket?.id;
                       const jogandoAgora = jogadaAnimada?.autorId === assento.id;
                       const maxMiniCartas = Math.min(assento.qtdCartas, 7);
 
@@ -1002,6 +1115,7 @@ export default function UnoGame({
                                   key={idxCarta}
                                   verso
                                   tamanho="xs"
+                                  comSom={false}
                                   className="shadow-sm"
                                 />
                               ))}
@@ -1010,7 +1124,7 @@ export default function UnoGame({
 
                           {/* Etiqueta do jogador na mesa */}
                           <div
-                            className={`px-2.5 py-1 rounded-xl border text-[11px] leading-tight text-center shadow-lg backdrop-blur-sm whitespace-nowrap ${
+                            className={`px-2.5 py-1 rounded-xl border text-[11px] leading-tight text-center shadow-lg backdrop-blur-sm whitespace-nowrap transition-all duration-300 ${
                               ehVezDele
                                 ? 'bg-emerald-600/95 border-emerald-300 text-white ring-2 ring-emerald-300/70 scale-105'
                                 : ehEu
@@ -1052,13 +1166,13 @@ export default function UnoGame({
                       Escolha a nova cor para continuar a partida:
                     </p>
                     <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 max-w-md mx-auto">
-                      {LISTA_CORES_BASE.map((corKey) => {
+                      {LISTA_CORES_BASE.map((corKey, idxCor) => {
                         const c = CORES_UNO[corKey];
                         return (
                           <button
                             key={corKey}
                             type="button"
-                            onClick={() => escolherCorCoringa(corKey)}
+                            onClick={() => escolherCorCoringa(corKey, idxCor)}
                             className={`${c.bg} hover:opacity-90 text-white font-extrabold py-2.5 px-3 rounded-xl shadow-lg border-2 border-white/70 cursor-pointer transition transform hover:scale-105`}
                           >
                             {c.nome}
@@ -1070,7 +1184,13 @@ export default function UnoGame({
                 )}
 
                 {/* MÃO DO JOGADOR LOCAL (SUAS CARTAS VISÍVEIS + AÇÕES) */}
-                <div className="bg-slate-900 border border-slate-700 rounded-2xl p-4 space-y-3">
+                <div
+                  className={`bg-slate-900 border rounded-2xl p-4 space-y-3 transition-all duration-300 ${
+                    minhaVez && !aguardandoCor
+                      ? 'border-emerald-400/70 shadow-[0_0_24px_rgba(16,185,129,0.14)]'
+                      : 'border-slate-700'
+                  }`}
+                >
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <div className="text-xs font-bold text-slate-200 flex items-center gap-2">
                       <span>Suas Cartas ({minhaMao.length}):</span>
@@ -1165,7 +1285,7 @@ export default function UnoGame({
                         <div
                           key={jog.id}
                           className={`py-2.5 px-2 flex items-center justify-between gap-2 ${
-                            jog.id === socket.id ? 'bg-slate-800/75 rounded-xl' : ''
+                            jog.id === socket?.id ? 'bg-slate-800/75 rounded-xl' : ''
                           }`}
                         >
                           <div className="flex items-center gap-2 min-w-0">
@@ -1183,7 +1303,7 @@ export default function UnoGame({
 
                             <div className="min-w-0">
                               <div className="font-semibold text-slate-100 truncate">
-                                {jog.nome} {jog.id === socket.id ? '(Você)' : ''}
+                                {jog.nome} {jog.id === socket?.id ? '(Você)' : ''}
                               </div>
                               <div className="text-[11px] text-slate-400">
                                 {itemClassificado

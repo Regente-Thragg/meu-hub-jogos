@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useState, useEffect, useMemo, useRef } from 'react';
 import {
   ArrowLeft,
   RotateCcw,
@@ -13,7 +13,10 @@ import {
   SkipForward,
   Sparkles,
   Info,
+  Volume2,
+  VolumeX,
 } from 'lucide-react';
+import { iniciarTrilha, pararTrilha, tocarSom, alternarMudo, estaMudo } from '../../utils/audio';
 
 // Mapeamento dos pontinhos (pips) de 0 a 6 em grade 3x3
 const PIP_POSICOES = {
@@ -144,6 +147,7 @@ export default function DominoGame({
   const [vencedorInfo, setVencedorInfo] = useState(null); // { id, nome, motivo }
   const [motivoAnulacao, setMotivoAnulacao] = useState('');
   const [placar, setPlacar] = useState({}); // { [nomeJogador]: pontos }
+  const [mudo, setMudo] = useState(() => estaMudo());
 
   // Estados locais
   const [pecaSelecionadaId, setPecaSelecionadaId] = useState(null);
@@ -154,18 +158,46 @@ export default function DominoGame({
   const [animAcerto, setAnimAcerto] = useState(null); // { pecaId, texto, key }
   const [animErro, setAnimErro] = useState(null); // { texto, key }
 
-  const souAdmin = lider ? lider === socket.id : totalJogadores === 1;
+  const jogadoresCountAnteriorRef = useRef(0);
+
+  const souAdmin = lider ? lider === socket?.id : totalJogadores === 1;
   const jogadorDaVez = jogadores[turnoIndex] || null;
   const meuTurno =
     fase === 'JOGANDO' &&
     jogadores.length >= 2 &&
-    jogadorDaVez?.id === socket.id;
+    jogadorDaVez?.id === socket?.id;
 
-  const minhaMao = maos[socket.id] || [];
+  const minhaMao = maos[socket?.id] || [];
   const pecaSelecionada = useMemo(
     () => minhaMao.find((p) => p.id === pecaSelecionadaId) || null,
     [minhaMao, pecaSelecionadaId]
   );
+
+  // Trilha sonora própria do Dominó Tradicional
+  useEffect(() => {
+    iniciarTrilha('domino');
+    return () => pararTrilha();
+  }, []);
+
+  // Som discreto quando um novo jogador entra na sala
+  useEffect(() => {
+    if (
+      jogadoresCountAnteriorRef.current > 0 &&
+      jogadores.length > jogadoresCountAnteriorRef.current
+    ) {
+      tocarSom('entrada');
+    }
+    jogadoresCountAnteriorRef.current = jogadores.length;
+  }, [jogadores.length]);
+
+  const handleAlternarSom = () => {
+    const novoEstadoMudo = alternarMudo();
+    setMudo(novoEstadoMudo);
+    if (!novoEstadoMudo) {
+      iniciarTrilha('domino');
+      tocarSom('clique');
+    }
+  };
 
   const dispararAnimacao = (evento) => {
     if (!evento) return;
@@ -188,7 +220,28 @@ export default function DominoGame({
 
   const aplicarEstado = (dados, comAnimacao = false) => {
     if (!dados) return;
-    if (dados.fase) setFase(dados.fase);
+
+    if (dados.fase) {
+      setFase((faseAnterior) => {
+        if (comAnimacao && dados.fase !== faseAnterior) {
+          if (dados.fase === 'JOGANDO' && faseAnterior === 'AGUARDANDO_INICIO') {
+            tocarSom('inicio-partida');
+          } else if (dados.fase === 'ANULADA') {
+            tocarSom('erro');
+          } else if (dados.fase === 'FINALIZADO' && dados.vencedorInfo) {
+            if (dados.vencedorInfo.id === socket?.id) {
+              tocarSom('vitoria');
+            } else if (dados.vencedorInfo.id === null) {
+              tocarSom('alerta');
+            } else {
+              tocarSom('derrota');
+            }
+          }
+        }
+        return dados.fase;
+      });
+    }
+
     if (Array.isArray(dados.jogadores)) setJogadores(dados.jogadores);
     if (dados.maos) setMaos(dados.maos);
     if (Array.isArray(dados.monte)) setMonte(dados.monte);
@@ -205,13 +258,23 @@ export default function DominoGame({
     if (dados.placar) setPlacar(dados.placar);
     setAvisoLocal('');
 
-    if (comAnimacao && dados.ultimaAnimacao) {
-      dispararAnimacao(dados.ultimaAnimacao);
+    if (comAnimacao) {
+      if (dados.somEvento) {
+        tocarSom(dados.somEvento);
+      }
+      if (dados.ultimaAnimacao) {
+        dispararAnimacao(dados.ultimaAnimacao);
+      }
     }
   };
 
   useEffect(() => {
-    const aoAtualizarJogo = (dados) => aplicarEstado(dados, true);
+    if (!socket) return;
+
+    const aoAtualizarJogo = (dados) => {
+      if (dados?.autorId && dados.autorId === socket.id) return;
+      aplicarEstado(dados, true);
+    };
     const aoSincronizarDomino = (dados) => aplicarEstado(dados, false);
 
     socket.on('atualizar-jogo', aoAtualizarJogo);
@@ -229,7 +292,7 @@ export default function DominoGame({
   useEffect(() => {
     if (fase !== 'ANULADA' || !souAdmin) return;
     const timer = setTimeout(() => {
-      socket.emit('reiniciar-rodada-anulada-domino', { codigoSala });
+      socket?.emit('reiniciar-rodada-anulada-domino', { codigoSala });
     }, 3500);
     return () => clearTimeout(timer);
   }, [fase, souAdmin, socket, codigoSala]);
@@ -237,10 +300,12 @@ export default function DominoGame({
   const iniciarPrimeiraPartida = () => {
     if (!souAdmin) return;
     if (jogadores.length < 2) {
+      tocarSom('erro');
       setAvisoLocal('Aguarde pelo menos 2 jogadores entrarem na sala para iniciar.');
       return;
     }
-    socket.emit('iniciar-domino', { codigoSala });
+    tocarSom('inicio-partida');
+    socket?.emit('iniciar-domino', { codigoSala });
   };
 
   // Verifica se o jogador atual tem alguma peça que encaixa nas pontas da mesa
@@ -258,6 +323,7 @@ export default function DominoGame({
     // deu continuidade ao jogo sem contestar na hora, a rodada é anulada e reiniciada!
     if (jogadaIrregular) {
       const estadoAnulado = {
+        autorId: socket?.id,
         fase: 'ANULADA',
         jogadores,
         maos,
@@ -279,7 +345,7 @@ export default function DominoGame({
 
       setPecaSelecionadaId(null);
       aplicarEstado(estadoAnulado, true);
-      socket.emit('acao-jogo', { codigoSala, dados: estadoAnulado });
+      socket?.emit('acao-jogo', { codigoSala, dados: estadoAnulado });
       return;
     }
 
@@ -405,6 +471,7 @@ export default function DominoGame({
       };
 
       const estadoVitoria = {
+        autorId: socket?.id,
         fase: 'FINALIZADO',
         jogadores,
         maos: novasMaos,
@@ -431,11 +498,12 @@ export default function DominoGame({
 
       setPecaSelecionadaId(null);
       aplicarEstado(estadoVitoria, true);
-      socket.emit('acao-jogo', { codigoSala, dados: estadoVitoria });
+      socket?.emit('acao-jogo', { codigoSala, dados: estadoVitoria });
       return;
     }
 
     const novoEstado = {
+      autorId: socket?.id,
       fase: 'JOGANDO',
       jogadores,
       maos: novasMaos,
@@ -449,6 +517,7 @@ export default function DominoGame({
       vencedorInfo: null,
       motivoAnulacao: '',
       placar,
+      somEvento: pecaValida ? 'peca-mover' : 'alerta',
       ultimaAnimacao: pecaValida
         ? {
             tipo: 'acerto',
@@ -460,7 +529,7 @@ export default function DominoGame({
 
     setPecaSelecionadaId(null);
     aplicarEstado(novoEstado, true);
-    socket.emit('acao-jogo', { codigoSala, dados: novoEstado });
+    socket?.emit('acao-jogo', { codigoSala, dados: novoEstado });
   };
 
   // Modo recreativo: alguém percebeu na hora que a última peça jogada não encaixa!
@@ -484,13 +553,14 @@ export default function DominoGame({
       [autorId]: maoAutorComExposta,
     };
 
-    const quemApontou = jogadores.find((j) => j.id === socket.id)?.nome || 'Um jogador';
+    const quemApontou = jogadores.find((j) => j.id === socket?.id)?.nome || 'Um jogador';
     const textoAviso =
-      socket.id === autorId
+      socket?.id === autorId
         ? `${autorNome} percebeu o erro, recolheu [${peca.a}|${peca.b}] (agora exposta) e deve jogar certo ou passar!`
         : `${quemApontou} apontou o erro! ${autorNome} recolheu [${peca.a}|${peca.b}] (agora exposta) e deve jogar certo ou passar!`;
 
     const novoEstado = {
+      autorId: socket?.id,
       fase: 'JOGANDO',
       jogadores,
       maos: novasMaos,
@@ -504,6 +574,7 @@ export default function DominoGame({
       vencedorInfo: null,
       motivoAnulacao: '',
       placar,
+      somEvento: 'erro',
       ultimaAnimacao: {
         tipo: 'erro',
         texto: textoAviso,
@@ -512,17 +583,19 @@ export default function DominoGame({
 
     setPecaSelecionadaId(null);
     aplicarEstado(novoEstado, true);
-    socket.emit('acao-jogo', { codigoSala, dados: novoEstado });
+    socket?.emit('acao-jogo', { codigoSala, dados: novoEstado });
   };
 
   // Comprar 1 peça do monte ("dorme") quando não tem jogada (2 ou 3 jogadores)
   const comprarDoMonte = () => {
     if (!meuTurno) return;
     if (jogadaIrregular) {
+      tocarSom('erro');
       setAvisoLocal('Há uma peça errada na mesa! Aponte o erro ou clique em Passar para anular a rodada.');
       return;
     }
     if (monte.length === 0) {
+      tocarSom('erro');
       setAvisoLocal('O monte já está vazio!');
       return;
     }
@@ -532,6 +605,7 @@ export default function DominoGame({
     const novasMaos = { ...maos, [socket.id]: novaMao };
 
     const novoEstado = {
+      autorId: socket?.id,
       fase: 'JOGANDO',
       jogadores,
       maos: novasMaos,
@@ -545,11 +619,12 @@ export default function DominoGame({
       vencedorInfo: null,
       motivoAnulacao: '',
       placar,
+      somEvento: 'selecionar',
       ultimaAnimacao: null,
     };
 
-    aplicarEstado(novoEstado, false);
-    socket.emit('acao-jogo', { codigoSala, dados: novoEstado });
+    aplicarEstado(novoEstado, true);
+    socket?.emit('acao-jogo', { codigoSala, dados: novoEstado });
   };
 
   // Passar a vez quando o monte está vazio e não há peça válida
@@ -560,6 +635,7 @@ export default function DominoGame({
     // ninguém notou o erro -> rodada anulada!
     if (jogadaIrregular) {
       const estadoAnulado = {
+        autorId: socket?.id,
         fase: 'ANULADA',
         jogadores,
         maos,
@@ -580,11 +656,12 @@ export default function DominoGame({
       };
 
       aplicarEstado(estadoAnulado, true);
-      socket.emit('acao-jogo', { codigoSala, dados: estadoAnulado });
+      socket?.emit('acao-jogo', { codigoSala, dados: estadoAnulado });
       return;
     }
 
     if (monte.length > 0) {
+      tocarSom('erro');
       setAvisoLocal('Ainda há peças no monte! Compre do monte antes de passar a vez.');
       return;
     }
@@ -620,6 +697,7 @@ export default function DominoGame({
               .join(' e ')} (${menorSoma} pontos)!`;
 
       const estadoTrancado = {
+        autorId: socket?.id,
         fase: 'FINALIZADO',
         jogadores,
         maos,
@@ -640,13 +718,14 @@ export default function DominoGame({
         ultimaAnimacao: null,
       };
 
-      aplicarEstado(estadoTrancado, false);
-      socket.emit('acao-jogo', { codigoSala, dados: estadoTrancado });
+      aplicarEstado(estadoTrancado, true);
+      socket?.emit('acao-jogo', { codigoSala, dados: estadoTrancado });
       return;
     }
 
     const proximoTurno = (turnoIndex + 1) % jogadores.length;
     const novoEstado = {
+      autorId: socket?.id,
       fase: 'JOGANDO',
       jogadores,
       maos,
@@ -660,28 +739,31 @@ export default function DominoGame({
       vencedorInfo: null,
       motivoAnulacao: '',
       placar,
+      somEvento: 'clique',
       ultimaAnimacao: null,
     };
 
-    aplicarEstado(novoEstado, false);
-    socket.emit('acao-jogo', { codigoSala, dados: novoEstado });
+    aplicarEstado(novoEstado, true);
+    socket?.emit('acao-jogo', { codigoSala, dados: novoEstado });
   };
 
   const jogarNovamente = () => {
-    socket.emit('nova-rodada-domino', { codigoSala });
+    tocarSom('troca-papel');
+    socket?.emit('nova-rodada-domino', { codigoSala });
   };
 
   const reiniciarRodadaAnuladaAgora = () => {
-    socket.emit('reiniciar-rodada-anulada-domino', { codigoSala });
+    tocarSom('troca-papel');
+    socket?.emit('reiniciar-rodada-anulada-domino', { codigoSala });
   };
 
   const adversarios = useMemo(
-    () => jogadores.filter((j) => j.id !== socket.id),
-    [jogadores, socket.id]
+    () => jogadores.filter((j) => j.id !== socket?.id),
+    [jogadores, socket?.id]
   );
 
   return (
-    <div className="min-h-screen bg-slate-900 text-white flex flex-col items-center justify-center p-4">
+    <div className="min-h-screen bg-slate-900 text-white flex flex-col items-center justify-center p-4 relative">
       <style>{`
         @keyframes dominoAcertoPop {
           0% { transform: scale(0.75); box-shadow: 0 0 0 0 rgba(52, 211, 153, 0.7); }
@@ -706,12 +788,26 @@ export default function DominoGame({
       <button
         type="button"
         onClick={voltarHome}
-        className="absolute top-4 left-4 flex items-center gap-2 text-slate-400 hover:text-white transition cursor-pointer"
+        className="absolute top-4 left-4 flex items-center gap-2 text-slate-400 hover:text-white transition cursor-pointer z-10"
       >
         <ArrowLeft size={20} /> Sair da Sala
       </button>
 
-      <div className="bg-slate-800 p-5 sm:p-7 rounded-2xl shadow-2xl max-w-4xl w-full border border-slate-700">
+      <button
+        type="button"
+        onClick={handleAlternarSom}
+        title={mudo ? 'Ativar trilha e efeitos sonoros' : 'Silenciar jogo'}
+        className="absolute top-4 right-4 flex items-center gap-1.5 bg-slate-800 hover:bg-slate-700 border border-slate-700 px-3 py-1.5 rounded-full text-xs text-slate-300 transition cursor-pointer z-10"
+      >
+        {mudo ? (
+          <VolumeX size={16} className="text-rose-400" />
+        ) : (
+          <Volume2 size={16} className="text-emerald-400" />
+        )}
+        <span className="hidden sm:inline">{mudo ? 'Mudo' : 'Som'}</span>
+      </button>
+
+      <div className="bg-slate-800 p-5 sm:p-7 rounded-2xl shadow-2xl max-w-4xl w-full border border-slate-700 mt-8 sm:mt-4">
         {/* Cabeçalho */}
         <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
           <h1 className="text-2xl sm:text-3xl font-bold text-emerald-400 flex items-center gap-2">
@@ -724,7 +820,10 @@ export default function DominoGame({
             </span>
             <button
               type="button"
-              onClick={() => setMostrarRegras((v) => !v)}
+              onClick={() => {
+                tocarSom('clique');
+                setMostrarRegras((v) => !v);
+              }}
               className="flex items-center gap-1 bg-indigo-600/25 hover:bg-indigo-600/40 text-indigo-300 border border-indigo-500/40 px-3 py-1 rounded-full text-xs font-semibold transition cursor-pointer"
             >
               <Info size={14} /> {mostrarRegras ? 'Ocultar Regras' : 'Regras'}
@@ -777,7 +876,7 @@ export default function DominoGame({
                 >
                   <div>
                     <span className="font-bold text-slate-200 block">
-                      {j.nome} {j.id === socket.id ? '(Você)' : ''}
+                      {j.nome} {j.id === socket?.id ? '(Você)' : ''}
                     </span>
                     <span className="text-[11px] text-slate-400">
                       {fase === 'AGUARDANDO_INICIO'
@@ -857,7 +956,13 @@ export default function DominoGame({
         {fase !== 'AGUARDANDO_INICIO' && (
           <div className="space-y-4">
             {/* Barra de Turno e Monte ("Dorme") */}
-            <div className="bg-slate-900 border border-slate-700 rounded-xl px-4 py-3 flex flex-wrap items-center justify-between gap-3 text-xs sm:text-sm">
+            <div
+              className={`bg-slate-900 border rounded-xl px-4 py-3 flex flex-wrap items-center justify-between gap-3 text-xs sm:text-sm transition-colors ${
+                meuTurno
+                  ? 'border-emerald-500/60 shadow-[0_0_15px_rgba(16,185,129,0.12)]'
+                  : 'border-slate-700'
+              }`}
+            >
               <div>
                 <span className="text-slate-400 text-[11px] block">Turno atual</span>
                 {fase === 'FINALIZADO' ? (
@@ -912,7 +1017,7 @@ export default function DominoGame({
                   onClick={contestarOuRecolherPecaErrada}
                   className="bg-rose-600 hover:bg-rose-500 text-white font-bold px-3.5 py-2 rounded-lg transition cursor-pointer shrink-0"
                 >
-                  {jogadaIrregular.autorId === socket.id
+                  {jogadaIrregular.autorId === socket?.id
                     ? 'Recolher Minha Peça Errada'
                     : 'Apontar Peça Errada!'}
                 </button>
@@ -1039,7 +1144,11 @@ export default function DominoGame({
 
             {/* MÃO DO JOGADOR ATUAL + AÇÕES DE COMPRAR DO MONTE / PASSAR */}
             {fase === 'JOGANDO' && (
-              <div className="bg-slate-900 border border-slate-700 rounded-2xl p-4 space-y-3">
+              <div
+                className={`bg-slate-900 border rounded-2xl p-4 space-y-3 transition-colors ${
+                  meuTurno ? 'border-emerald-500/40' : 'border-slate-700'
+                }`}
+              >
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <span className="text-xs font-bold text-emerald-300">
                     Suas Peças ({minhaMao.length})
@@ -1087,7 +1196,14 @@ export default function DominoGame({
                       disabled={!meuTurno}
                       onClick={() => {
                         if (!meuTurno) return;
-                        setPecaSelecionadaId((prev) => (prev === peca.id ? null : peca.id));
+                        const desmarcando = pecaSelecionadaId === peca.id;
+                        if (desmarcando) {
+                          tocarSom('clique');
+                          setPecaSelecionadaId(null);
+                        } else {
+                          tocarSom('selecionar', { tom: 3 });
+                          setPecaSelecionadaId(peca.id);
+                        }
                       }}
                     />
                   ))}
@@ -1120,9 +1236,9 @@ export default function DominoGame({
 
             {/* BANNER DE VITÓRIA E BOTÃO DE NOVA PARTIDA */}
             {fase === 'FINALIZADO' && vencedorInfo && (
-              <div className="bg-slate-900 border border-emerald-500/40 rounded-xl p-4 text-center space-y-3">
+              <div className="bg-slate-900 border border-emerald-500/40 rounded-xl p-4 text-center space-y-3 shadow-[0_0_25px_rgba(16,185,129,0.18)]">
                 <div className="flex items-center justify-center gap-2 text-base font-bold text-amber-300">
-                  <Trophy size={22} className="text-amber-400 shrink-0" />
+                  <Trophy size={22} className="text-amber-400 shrink-0 animate-bounce" />
                   <span>{vencedorInfo.motivo}</span>
                 </div>
                 <p className="text-[11px] text-indigo-300">

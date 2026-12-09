@@ -12,7 +12,10 @@ import {
   Eraser,
   Play,
   HelpCircle,
+  Volume2,
+  VolumeX,
 } from 'lucide-react';
+import { iniciarTrilha, pararTrilha, tocarSom, alternarMudo, estaMudo } from '../../utils/audio';
 
 const EMOJIS_ANIMAIS = [
   '🐶', '🐱', '🦁', '🐯', '🐼', '🦊', '🐸', '🐵', '🦄', '🐢',
@@ -77,6 +80,7 @@ export default function MemoriaGame({
   const [paresPorJogador, setParesPorJogador] = useState({}); // { [id]: { nome, pares: number, ultimaConquistaTs: number } }
   const [vencedorInfo, setVencedorInfo] = useState(null); // { id, nome, pares }
   const [placar, setPlacar] = useState({}); // { [nome]: vitorias }
+  const [mudo, setMudo] = useState(() => estaMudo());
 
   // Seleção das 18 cartas (9 pares de emojis de animais e frutas) feita pelo Admin
   const [paresEscolhidosAdmin, setParesEscolhidosAdmin] = useState([]); // [{ emoji, categoria }] até 9 itens (= 18 cartas)
@@ -87,14 +91,17 @@ export default function MemoriaGame({
   const [animAcerto, setAnimAcerto] = useState(null); // { texto, cartasIds: Set, key }
   const [animErro, setAnimErro] = useState(null); // { texto, cartasIds: Set, key }
   const timerDesvirarRef = useRef(null);
+  const participantesAnterioresRef = useRef(0);
 
-  const souAdmin = lider ? lider === socket.id : totalJogadores === 1;
+  const souAdmin = lider ? lider === socket?.id : totalJogadores === 1;
   const jogadorDaVez = jogadores[turnoIndex] || null;
   const meuTurno =
     fase === 'JOGANDO' &&
     !bloqueadoVirada &&
     jogadores.length >= 2 &&
-    jogadorDaVez?.id === socket.id;
+    jogadorDaVez?.id === socket?.id;
+
+  const totalParticipantes = Math.max(totalJogadores, jogadores.length);
 
   // Quem tem direito de disparar a nova rodada (1ª partida: Admin; 2ª em diante: ordem de entrada)
   const indiceResponsavelIniciar =
@@ -103,7 +110,33 @@ export default function MemoriaGame({
   const possoIniciarNovaRodada =
     numeroPartida === 1
       ? souAdmin
-      : responsavelIniciar?.id === socket.id || souAdmin;
+      : responsavelIniciar?.id === socket?.id || souAdmin;
+
+  // Trilha sonora própria do Jogo da Memória
+  useEffect(() => {
+    iniciarTrilha('memoria');
+    return () => pararTrilha();
+  }, []);
+
+  // Som discreto quando um novo jogador entra na sala
+  useEffect(() => {
+    if (
+      participantesAnterioresRef.current > 0 &&
+      totalParticipantes > participantesAnterioresRef.current
+    ) {
+      tocarSom('entrada');
+    }
+    participantesAnterioresRef.current = totalParticipantes;
+  }, [totalParticipantes]);
+
+  const handleAlternarSom = () => {
+    const novoEstadoMudo = alternarMudo();
+    setMudo(novoEstadoMudo);
+    if (!novoEstadoMudo) {
+      iniciarTrilha('memoria');
+      tocarSom('clique');
+    }
+  };
 
   const dispararAnimacao = (evento) => {
     if (!evento) return;
@@ -128,7 +161,20 @@ export default function MemoriaGame({
 
   const aplicarEstado = (dados, comAnimacao = false) => {
     if (!dados) return;
-    if (dados.fase) setFase(dados.fase);
+
+    if (dados.fase) {
+      setFase((faseAnterior) => {
+        if (comAnimacao && dados.fase !== faseAnterior) {
+          if (dados.fase === 'JOGANDO' && faseAnterior === 'CONFIGURANDO_CARTAS') {
+            tocarSom('inicio-partida');
+          } else if (dados.fase === 'FINALIZADO' && dados.vencedorInfo) {
+            tocarSom(dados.vencedorInfo.id === socket?.id ? 'vitoria' : 'derrota');
+          }
+        }
+        return dados.fase;
+      });
+    }
+
     if (Array.isArray(dados.jogadores)) setJogadores(dados.jogadores);
     if (typeof dados.numeroPartida === 'number') setNumeroPartida(dados.numeroPartida);
     if (Array.isArray(dados.cartas)) setCartas(dados.cartas);
@@ -140,13 +186,23 @@ export default function MemoriaGame({
     if (dados.placar) setPlacar(dados.placar);
     setAvisoLocal('');
 
-    if (comAnimacao && dados.ultimaAnimacao) {
-      dispararAnimacao(dados.ultimaAnimacao);
+    if (comAnimacao) {
+      if (dados.somEvento) {
+        tocarSom(dados.somEvento, dados.somOpcoes);
+      }
+      if (dados.ultimaAnimacao) {
+        dispararAnimacao(dados.ultimaAnimacao);
+      }
     }
   };
 
   useEffect(() => {
-    const aoAtualizarJogo = (dados) => aplicarEstado(dados, true);
+    if (!socket) return;
+
+    const aoAtualizarJogo = (dados) => {
+      if (dados?.autorId && dados.autorId === socket.id) return;
+      aplicarEstado(dados, true);
+    };
     const aoSincronizar = (dados) => aplicarEstado(dados, false);
 
     socket.on('atualizar-jogo', aoAtualizarJogo);
@@ -165,19 +221,23 @@ export default function MemoriaGame({
   const adicionarParEmoji = (emoji, categoria) => {
     if (!souAdmin) return;
     if (paresEscolhidosAdmin.length >= TOTAL_PARES) {
+      tocarSom('erro');
       setAvisoLocal(`As ${TOTAL_CARTAS} cartas (${TOTAL_PARES} pares) já foram preenchidas!`);
       return;
     }
     if (paresEscolhidosAdmin.some((item) => item.emoji === emoji)) {
+      tocarSom('erro');
       setAvisoLocal(`O emoji ${emoji} já foi escolhido! Selecione outro animal ou fruta.`);
       return;
     }
+    tocarSom('selecionar', { tom: paresEscolhidosAdmin.length + 1 });
     setAvisoLocal('');
     setParesEscolhidosAdmin((prev) => [...prev, { emoji, categoria }]);
   };
 
   const removerParPorIndice = (idxRemover) => {
     if (!souAdmin) return;
+    tocarSom('clique');
     setAvisoLocal('');
     setParesEscolhidosAdmin((prev) => prev.filter((_, idx) => idx !== idxRemover));
   };
@@ -193,12 +253,14 @@ export default function MemoriaGame({
     const faltam = TOTAL_PARES - paresEscolhidosAdmin.length;
     if (faltam <= 0) return;
 
+    tocarSom('troca-papel');
     setAvisoLocal('');
     setParesEscolhidosAdmin((prev) => [...prev, ...pool.slice(0, faltam)]);
   };
 
   const limparSelecaoCartas = () => {
     if (!souAdmin) return;
+    tocarSom('clique');
     setParesEscolhidosAdmin([]);
     setAvisoLocal('');
   };
@@ -207,10 +269,12 @@ export default function MemoriaGame({
     if (!souAdmin) return;
     const totalNaSala = Math.max(totalJogadores, jogadores.length);
     if (totalNaSala < 2) {
+      tocarSom('erro');
       setAvisoLocal('São necessários pelo menos 2 jogadores na sala para iniciar.');
       return;
     }
     if (paresEscolhidosAdmin.length < TOTAL_PARES) {
+      tocarSom('erro');
       const cartasAtuais = paresEscolhidosAdmin.length * 2;
       setAvisoLocal(
         `Escolha todos os ${TOTAL_PARES} pares para completar as ${TOTAL_CARTAS} cartas (faltam ${
@@ -223,7 +287,7 @@ export default function MemoriaGame({
     const baralho18 = construirBaralho18Cartas(paresEscolhidosAdmin);
     setAvisoLocal('');
 
-    socket.emit('iniciar-memoria', {
+    socket?.emit('iniciar-memoria', {
       codigoSala,
       cartas: baralho18,
     });
@@ -241,6 +305,7 @@ export default function MemoriaGame({
     // 1ª carta virada da jogada
     if (novasViradas.length === 1) {
       const estadoUmaCarta = {
+        autorId: socket?.id,
         fase: 'JOGANDO',
         jogadores,
         numeroPartida,
@@ -251,11 +316,13 @@ export default function MemoriaGame({
         paresPorJogador,
         vencedorInfo: null,
         placar,
+        somEvento: 'selecionar',
+        somOpcoes: { tom: 3 },
         ultimaAnimacao: null,
       };
 
-      aplicarEstado(estadoUmaCarta, false);
-      socket.emit('acao-jogo', { codigoSala, dados: estadoUmaCarta });
+      aplicarEstado(estadoUmaCarta, true);
+      socket?.emit('acao-jogo', { codigoSala, dados: estadoUmaCarta });
       return;
     }
 
@@ -282,11 +349,13 @@ export default function MemoriaGame({
         ultimaConquistaTs: 0,
       };
 
+      const novosParesConquistados = progAtual.pares + 1;
+
       const novosParesPorJogador = {
         ...paresPorJogador,
         [jogadorAtual.id]: {
           nome: jogadorAtual.nome,
-          pares: progAtual.pares + 1,
+          pares: novosParesConquistados,
           ultimaConquistaTs: Date.now(),
         },
       };
@@ -318,6 +387,7 @@ export default function MemoriaGame({
         };
 
         const estadoFinalizado = {
+          autorId: socket?.id,
           fase: 'FINALIZADO',
           jogadores,
           numeroPartida,
@@ -340,12 +410,13 @@ export default function MemoriaGame({
         };
 
         aplicarEstado(estadoFinalizado, true);
-        socket.emit('acao-jogo', { codigoSala, dados: estadoFinalizado });
+        socket?.emit('acao-jogo', { codigoSala, dados: estadoFinalizado });
         return;
       }
 
       // Continua jogando após acertar o par
       const estadoAcerto = {
+        autorId: socket?.id,
         fase: 'JOGANDO',
         jogadores,
         numeroPartida,
@@ -356,6 +427,8 @@ export default function MemoriaGame({
         paresPorJogador: novosParesPorJogador,
         vencedorInfo: null,
         placar,
+        somEvento: 'acerto',
+        somOpcoes: { combo: novosParesConquistados },
         ultimaAnimacao: {
           tipo: 'acerto',
           cartasIds: [primeiraCarta.id, segundaCarta.id],
@@ -364,10 +437,11 @@ export default function MemoriaGame({
       };
 
       aplicarEstado(estadoAcerto, true);
-      socket.emit('acao-jogo', { codigoSala, dados: estadoAcerto });
+      socket?.emit('acao-jogo', { codigoSala, dados: estadoAcerto });
     } else {
       // ERROU! Exibe as duas cartas com animação e vira novamente para baixo passando a vez
       const estadoErroVisivel = {
+        autorId: socket?.id,
         fase: 'JOGANDO',
         jogadores,
         numeroPartida,
@@ -378,6 +452,7 @@ export default function MemoriaGame({
         paresPorJogador,
         vencedorInfo: null,
         placar,
+        somEvento: 'erro',
         ultimaAnimacao: {
           tipo: 'erro',
           cartasIds: novasViradas,
@@ -386,12 +461,13 @@ export default function MemoriaGame({
       };
 
       aplicarEstado(estadoErroVisivel, true);
-      socket.emit('acao-jogo', { codigoSala, dados: estadoErroVisivel });
+      socket?.emit('acao-jogo', { codigoSala, dados: estadoErroVisivel });
 
       if (timerDesvirarRef.current) clearTimeout(timerDesvirarRef.current);
       timerDesvirarRef.current = setTimeout(() => {
         const proximoTurno = (turnoIndex + 1) % jogadores.length;
         const estadoDesvirado = {
+          autorId: socket?.id,
           fase: 'JOGANDO',
           jogadores,
           numeroPartida,
@@ -402,18 +478,20 @@ export default function MemoriaGame({
           paresPorJogador,
           vencedorInfo: null,
           placar,
+          somEvento: 'clique',
           ultimaAnimacao: null,
         };
 
-        aplicarEstado(estadoDesvirado, false);
-        socket.emit('acao-jogo', { codigoSala, dados: estadoDesvirado });
+        aplicarEstado(estadoDesvirado, true);
+        socket?.emit('acao-jogo', { codigoSala, dados: estadoDesvirado });
       }, 1250);
     }
   };
 
   const iniciarProximaPartida = () => {
     if (!possoIniciarNovaRodada) return;
-    socket.emit('nova-rodada-memoria', { codigoSala });
+    tocarSom('troca-papel');
+    socket?.emit('nova-rodada-memoria', { codigoSala });
   };
 
   // Tabela de classificação (1º ao 4º) conforme jogadores participando na sala
@@ -440,7 +518,6 @@ export default function MemoriaGame({
     }));
   }, [jogadores, paresPorJogador]);
 
-  const totalParticipantes = Math.max(totalJogadores, jogadores.length);
   const emojisDisponiveisAba = abaEmoji === 'animais' ? EMOJIS_ANIMAIS : EMOJIS_FRUTAS;
   const emojisJaEscolhidosSet = useMemo(
     () => new Set(paresEscolhidosAdmin.map((p) => p.emoji)),
@@ -459,7 +536,7 @@ export default function MemoriaGame({
   }, [paresEscolhidosAdmin]);
 
   return (
-    <div className="min-h-screen bg-slate-900 text-white flex flex-col items-center justify-center p-4">
+    <div className="min-h-screen bg-slate-900 text-white flex flex-col items-center justify-center p-4 relative">
       <style>{`
         @keyframes memoriaAcertoPop {
           0% { transform: scale(0.82); box-shadow: 0 0 0 0 rgba(52, 211, 153, 0.75); }
@@ -491,12 +568,26 @@ export default function MemoriaGame({
       <button
         type="button"
         onClick={voltarHome}
-        className="absolute top-4 left-4 flex items-center gap-2 text-slate-400 hover:text-white transition cursor-pointer"
+        className="absolute top-4 left-4 flex items-center gap-2 text-slate-400 hover:text-white transition cursor-pointer z-10"
       >
         <ArrowLeft size={20} /> Sair da Sala
       </button>
 
-      <div className="bg-slate-800 p-5 sm:p-7 rounded-2xl shadow-2xl max-w-5xl w-full border border-slate-700">
+      <button
+        type="button"
+        onClick={handleAlternarSom}
+        title={mudo ? 'Ativar trilha e efeitos sonoros' : 'Silenciar jogo'}
+        className="absolute top-4 right-4 flex items-center gap-1.5 bg-slate-800 hover:bg-slate-700 border border-slate-700 px-3 py-1.5 rounded-full text-xs text-slate-300 transition cursor-pointer z-10"
+      >
+        {mudo ? (
+          <VolumeX size={16} className="text-rose-400" />
+        ) : (
+          <Volume2 size={16} className="text-emerald-400" />
+        )}
+        <span className="hidden sm:inline">{mudo ? 'Mudo' : 'Som'}</span>
+      </button>
+
+      <div className="bg-slate-800 p-5 sm:p-7 rounded-2xl shadow-2xl max-w-5xl w-full border border-slate-700 mt-8 sm:mt-4">
         {/* Cabeçalho */}
         <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
           <h1 className="text-2xl sm:text-3xl font-bold text-emerald-400 flex items-center gap-2">
@@ -577,7 +668,10 @@ export default function MemoriaGame({
                   <div className="flex items-center justify-center gap-2">
                     <button
                       type="button"
-                      onClick={() => setAbaEmoji('animais')}
+                      onClick={() => {
+                        tocarSom('clique');
+                        setAbaEmoji('animais');
+                      }}
                       className={`px-4 py-2 rounded-xl text-xs font-bold transition cursor-pointer ${
                         abaEmoji === 'animais'
                           ? 'bg-emerald-600 text-white'
@@ -588,7 +682,10 @@ export default function MemoriaGame({
                     </button>
                     <button
                       type="button"
-                      onClick={() => setAbaEmoji('frutas')}
+                      onClick={() => {
+                        tocarSom('clique');
+                        setAbaEmoji('frutas');
+                      }}
                       className={`px-4 py-2 rounded-xl text-xs font-bold transition cursor-pointer ${
                         abaEmoji === 'frutas'
                           ? 'bg-amber-500 text-slate-950'
@@ -677,7 +774,13 @@ export default function MemoriaGame({
         {fase !== 'CONFIGURANDO_CARTAS' && (
           <div className="space-y-5">
             {/* Barra de Turno e Ordem dos Jogadores */}
-            <div className="bg-slate-900 border border-slate-700 rounded-xl px-4 py-3 flex flex-wrap items-center justify-between gap-2 text-xs sm:text-sm">
+            <div
+              className={`bg-slate-900 border rounded-xl px-4 py-3 flex flex-wrap items-center justify-between gap-2 text-xs sm:text-sm transition-colors ${
+                meuTurno
+                  ? 'border-emerald-500/60 shadow-[0_0_15px_rgba(16,185,129,0.12)]'
+                  : 'border-slate-700'
+              }`}
+            >
               <div>
                 <span className="text-slate-400 text-[11px] block">Ordem de entrada na sala</span>
                 <strong className="text-slate-200 text-xs">
@@ -701,9 +804,9 @@ export default function MemoriaGame({
 
             {/* Banner de Vitória e Botão de Nova Partida (seguindo ordem de entrada após a 1ª) */}
             {fase === 'FINALIZADO' && vencedorInfo && (
-              <div className="bg-slate-900 border-2 border-amber-400/70 rounded-2xl p-4 text-center space-y-2.5 shadow-lg">
+              <div className="bg-slate-900 border-2 border-amber-400/70 rounded-2xl p-4 text-center space-y-2.5 shadow-[0_0_25px_rgba(16,185,129,0.18)]">
                 <div className="flex items-center justify-center gap-2 text-base sm:text-lg font-extrabold text-amber-300">
-                  <Trophy size={24} className="text-amber-400 shrink-0" />
+                  <Trophy size={24} className="text-amber-400 shrink-0 animate-bounce" />
                   <span>
                     {vencedorInfo.nome} venceu a partida com {vencedorInfo.pares}{' '}
                     {vencedorInfo.pares === 1 ? 'par' : 'pares'}!
@@ -751,7 +854,11 @@ export default function MemoriaGame({
             {/* Layout Principal: 18 Cartas à esquerda + Classificação (1º ao 4º) à direita */}
             <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
               {/* GRADE DAS 18 CARTAS (6x3) */}
-              <div className="lg:col-span-7 bg-slate-900 border border-slate-700 rounded-2xl p-4">
+              <div
+                className={`lg:col-span-7 bg-slate-900 border rounded-2xl p-4 transition-colors ${
+                  meuTurno ? 'border-emerald-500/40' : 'border-slate-700'
+                }`}
+              >
                 <div className="flex items-center justify-between text-[11px] text-slate-400 mb-3">
                   <span>Clique em duas cartas para formar um par</span>
                   <span className="font-semibold text-emerald-300">
@@ -831,7 +938,7 @@ export default function MemoriaGame({
                         className={`py-2.5 px-2.5 flex items-center justify-between gap-2 ${
                           ehVezDele
                             ? 'bg-emerald-500/10 border border-emerald-500/30 rounded-xl'
-                            : item.id === socket.id
+                            : item.id === socket?.id
                             ? 'bg-slate-800/70 rounded-xl'
                             : ''
                         }`}
@@ -848,7 +955,7 @@ export default function MemoriaGame({
                           </span>
                           <div className="truncate">
                             <span className="font-semibold text-slate-200 block truncate">
-                              {item.nome} {item.id === socket.id ? '(Você)' : ''}
+                              {item.nome} {item.id === socket?.id ? '(Você)' : ''}
                             </span>
                             <span className="text-[11px] text-slate-400">
                               {item.pares} {item.pares === 1 ? 'par' : 'pares'} ({item.pares * 2}{' '}
