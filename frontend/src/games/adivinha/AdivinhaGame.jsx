@@ -35,8 +35,18 @@ export default function AdivinhaGame({ socket, codigoSala, voltarHome, totalJoga
     5: "Alguém secreto está pensando em você... 👀",
     6: "Sorte grande: ganhe um abraço! 🤗",
     7: "Cuidado: dia de fofocas! 🤐",
-    8: "Você será o líder da turma amanhã 👑"
+    8: "Você será o líder da turma amanhã 👑",
+    9: "Hoje o recreio vai render boas risadas! 😂",
+    10: "Vai acertar uma pergunta difícil na aula! 🧠",
+    11: "Seu melhor amigo vai te pedir um favor hoje 🤝",
+    12: "Dia de sorte: encontre algo perdido! 🍀",
+    13: "Vai receber um elogio inesperado ainda hoje ✨",
+    14: "Desafio: imite um animal por 5 segundos! 🐵",
+    15: "Uma surpresa boa está a caminho nesta semana 🎁",
+    16: "Você vai vencer a próxima partida no hub! 🏆"
   };
+
+  const numerosAbas = Object.keys(abasInternas).map(Number);
 
   // Trilha sonora própria do Origami Adivinha
   useEffect(() => {
@@ -376,13 +386,13 @@ export default function AdivinhaGame({ socket, codigoSala, voltarHome, totalJoga
           <div>
             {!souOLider ? (
               <div>
-                <p className="text-lg font-medium mb-4 text-emerald-300">Escolha um dos números de dentro:</p>
-                <div className="grid grid-cols-2 gap-4">
-                  {[2, 4, 6, 8].map((num) => (
+                <p className="text-lg font-medium mb-4 text-emerald-300">Escolha um dos 16 números de dentro:</p>
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
+                  {numerosAbas.map((num) => (
                     <button
                       key={num}
                       onClick={() => selecionarAba(num)}
-                      className="bg-indigo-600 hover:bg-indigo-500 hover:scale-[1.03] transition p-6 rounded-xl text-2xl font-bold shadow-lg cursor-pointer"
+                      className="bg-indigo-600 hover:bg-indigo-500 hover:scale-[1.03] transition py-3.5 px-2 rounded-xl text-base sm:text-lg font-bold shadow-lg cursor-pointer"
                     >
                       Aba {num}
                     </button>
