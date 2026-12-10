@@ -1,5 +1,5 @@
 import React, { useMemo, useRef, useState } from 'react';
-import { Users, ArrowRight, LogIn, Plus, Search, X } from 'lucide-react';
+import { Users, ArrowRight, LogIn, Plus, Search, X, HelpCircle } from 'lucide-react';
 import { JOGOS } from '../games/catalogo';
 import { tocarSom } from '../utils/audio';
 
@@ -10,7 +10,14 @@ const normalizarTexto = (texto) =>
     .toLowerCase()
     .trim();
 
-export default function MenuJogos({ conectado, aoCriarSala, inputSala, setInputSala, aoEntrarSala }) {
+export default function MenuJogos({
+  conectado,
+  aoCriarSala,
+  inputSala,
+  setInputSala,
+  aoEntrarSala,
+  aoAbrirAjuda,
+}) {
   const ultimoHoverRef = useRef(0);
   const [filtroNome, setFiltroNome] = useState('');
 
@@ -31,7 +38,7 @@ export default function MenuJogos({ conectado, aoCriarSala, inputSala, setInputS
     <div className="min-h-screen bg-slate-900 text-white">
       {/* Cabeçalho (com respiro à direita para o botão fixo de Som/Mudo do App.jsx) */}
       <header className="border-b border-slate-800 bg-slate-900/80 backdrop-blur">
-        <div className="max-w-5xl mx-auto px-4 pr-16 sm:pr-24 xl:pr-4 py-4 flex items-center justify-between gap-3">
+        <div className="max-w-5xl mx-auto px-4 pr-20 sm:pr-28 xl:pr-4 py-4 flex items-center justify-between gap-3">
           <div className="flex items-center gap-3">
             <div className="w-10 h-10 rounded-xl bg-linear-to-br from-emerald-500 to-teal-600 flex items-center justify-center text-xl shadow-lg shrink-0">
               🎲
@@ -42,9 +49,25 @@ export default function MenuJogos({ conectado, aoCriarSala, inputSala, setInputS
             </div>
           </div>
 
-          <div className="flex items-center gap-2 bg-slate-800 border border-slate-700 rounded-full px-3 py-1.5 shrink-0">
-            <span className={`w-2.5 h-2.5 rounded-full ${conectado ? 'bg-emerald-500 animate-pulse' : 'bg-rose-500'}`}></span>
-            <span className="text-xs text-slate-300">{conectado ? 'Conectado' : 'Desconectado'}</span>
+          <div className="flex items-center gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={() => {
+                tocarSom('clique');
+                aoAbrirAjuda?.();
+              }}
+              title="Central de Ajuda e Suporte"
+              aria-label="Central de Ajuda e Suporte"
+              className="flex items-center gap-1.5 bg-slate-800 hover:bg-slate-700 border border-slate-700 hover:border-emerald-500/50 rounded-full px-3 py-1.5 text-xs font-medium text-slate-200 hover:text-emerald-300 transition cursor-pointer"
+            >
+              <HelpCircle size={15} className="text-emerald-400" />
+              <span className="hidden sm:inline">Ajuda</span>
+            </button>
+
+            <div className="flex items-center gap-2 bg-slate-800 border border-slate-700 rounded-full px-3 py-1.5">
+              <span className={`w-2.5 h-2.5 rounded-full ${conectado ? 'bg-emerald-500 animate-pulse' : 'bg-rose-500'}`}></span>
+              <span className="text-xs text-slate-300">{conectado ? 'Conectado' : 'Desconectado'}</span>
+            </div>
           </div>
         </div>
       </header>

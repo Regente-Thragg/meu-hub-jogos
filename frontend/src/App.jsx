@@ -4,6 +4,7 @@ import { socket } from './services/socket';
 import { JOGOS } from './games/catalogo';
 import ToastContainer from './components/Toast';
 import MenuJogos from './components/MenuJogos';
+import Ajuda from './components/Ajuda';
 import {
   iniciarTrilha,
   pararTrilha,
@@ -49,6 +50,7 @@ export default function App() {
   const [codigoSala, setCodigoSala] = useState('');
   const [inputSala, setInputSala] = useState('');
   const [emJogo, setEmJogo] = useState(false);
+  const [ajudaAberta, setAjudaAberta] = useState(false);
   const [jogoAtual, setJogoAtual] = useState(''); // id do jogo (veja src/games/catalogo.js)
   const [modoSoloAtivo, setModoSoloAtivo] = useState(false);
   const [totalJogadores, setTotalJogadores] = useState(1);
@@ -118,6 +120,7 @@ export default function App() {
     socket.on('sala-criada', ({ codigoSala, lider, totalJogadores, jogo }) => {
       const total = totalJogadores ?? 1;
       totalRef.current = total;
+      setAjudaAberta(false);
       setModoSoloAtivo(false);
       setCodigoSala(codigoSala);
       setLider(lider);
@@ -132,6 +135,7 @@ export default function App() {
     // Participante: servidor confirmou a entrada
     socket.on('sala-entrada', ({ codigoSala, lider, totalJogadores, jogo }) => {
       totalRef.current = totalJogadores;
+      setAjudaAberta(false);
       setModoSoloAtivo(false);
       setCodigoSala(codigoSala);
       setLider(lider);
@@ -146,6 +150,7 @@ export default function App() {
     // Voltou para a mesma vaga (recarregou a página ou a conexão caiu e voltou)
     socket.on('sala-reconectada', ({ codigoSala, lider, totalJogadores, jogo }) => {
       totalRef.current = totalJogadores;
+      setAjudaAberta(false);
       setModoSoloAtivo(false);
       setCodigoSala(codigoSala);
       setLider(lider);
@@ -229,6 +234,7 @@ export default function App() {
     tocarSom('clique');
     if (ehJogoSolo(idJogo)) {
       limparSessao();
+      setAjudaAberta(false);
       setModoSoloAtivo(true);
       setCodigoSala('');
       setLider('');
@@ -258,6 +264,7 @@ export default function App() {
     }
     limparSessao();
     setEmJogo(false);
+    setAjudaAberta(false);
     setModoSoloAtivo(false);
     setCodigoSala('');
     setLider('');
@@ -298,7 +305,7 @@ export default function App() {
     <>
       <ToastContainer toasts={toasts} remover={removerToast} />
 
-      {/* Controle global de áudio na tela inicial (cada jogo possui o seu próprio botão interno) */}
+      {/* Controle global de áudio fora das partidas (cada jogo possui o seu próprio botão interno) */}
       {!emJogo && (
         <button
           type="button"
@@ -334,6 +341,8 @@ export default function App() {
             lider={lider}
           />
         )
+      ) : ajudaAberta ? (
+        <Ajuda aoVoltar={() => setAjudaAberta(false)} />
       ) : (
         <MenuJogos
           conectado={conectado}
@@ -341,6 +350,7 @@ export default function App() {
           inputSala={inputSala}
           setInputSala={setInputSala}
           aoEntrarSala={entrarSala}
+          aoAbrirAjuda={() => setAjudaAberta(true)}
         />
       )}
     </>
