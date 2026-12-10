@@ -87,7 +87,7 @@ export const JOGOS = [
   },
   {
     id: 'dama',
-    nome: 'Jogo de Damas',
+    nome: 'Damas',
     descricao: 'Capture peças na Regra Brasileira, promova Damas e vença o duelo em 2 jogadores.',
     jogadores: '2 jogadores',
     Icone: IconeDama,
@@ -101,7 +101,7 @@ export const JOGOS = [
   },
   {
     id: 'xadrez',
-    nome: 'Jogo de Xadrez',
+    nome: 'Xadrez',
     descricao: 'Domine o tabuleiro na Regra Brasileira, proteja o seu Rei e vença por xeque-mate.',
     jogadores: '2 jogadores',
     Icone: IconeXadrez,
