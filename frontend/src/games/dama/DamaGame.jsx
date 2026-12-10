@@ -219,11 +219,25 @@ function calcularMovimentosLegais(grade, corTurno) {
     const maiorQuantidade = Math.max(...todasSequenciasCaptura.map((s) => s.length));
     const obrigatorias = todasSequenciasCaptura.filter((s) => s.length === maiorQuantidade);
 
-    // Agrupa pelo primeiro passo de cada sequência válida
+    // Cada opção é a SEQUÊNCIA COMPLETA: o destino exibido é a casa FINAL (a última em que a
+    // peça pousa). Ao clicar nela, a jogada inteira é feita de uma vez, passando por todas as
+    // casas intermediárias (com animação) e capturando todas as peças do caminho.
+    // Sequências que terminam na mesma casa capturando as mesmas peças (só mudam as casas
+    // intermediárias) valem o mesmo lance, então ficam só uma vez.
     const mapasPorOrigem = new Map();
+    const jaListadas = new Set();
     for (const seq of obrigatorias) {
       const primeiro = seq[0];
+      const ultimo = seq[seq.length - 1];
       const origemKey = `${primeiro.deL},${primeiro.deC}`;
+      const capturadas = seq
+        .map((p) => `${p.capturadaL},${p.capturadaC}`)
+        .sort()
+        .join(';');
+      const assinatura = `${origemKey}|${ultimo.paraL},${ultimo.paraC}|${capturadas}`;
+      if (jaListadas.has(assinatura)) continue;
+      jaListadas.add(assinatura);
+
       if (!mapasPorOrigem.has(origemKey)) {
         mapasPorOrigem.set(origemKey, []);
       }
@@ -231,13 +245,13 @@ function calcularMovimentosLegais(grade, corTurno) {
         tipo: 'captura',
         deL: primeiro.deL,
         deC: primeiro.deC,
-        paraL: primeiro.paraL,
-        paraC: primeiro.paraC,
+        paraL: ultimo.paraL, // destino FINAL da sequência
+        paraC: ultimo.paraC,
         capturadaL: primeiro.capturadaL,
         capturadaC: primeiro.capturadaC,
-        virouDama: primeiro.virouDama,
+        virouDama: ultimo.virouDama,
         totalCapturasSequencia: seq.length,
-        sequenciaCompleta: seq,
+        sequenciaCompleta: seq, // todos os passos, na ordem em que a peça os percorre
       });
     }
 
@@ -364,13 +378,40 @@ export default function DamaGame({
   const [animMovimento, setAnimMovimento] = useState(null); // { paraL, paraC, key }
   const [animDama, setAnimDama] = useState(null); // { l, c, key }
   const [animEliminada, setAnimEliminada] = useState(null); // { l, c, cor, key }
+  const [animando, setAnimando] = useState(false); // true enquanto a peça percorre uma sequência de capturas
 
   const jogadoresAnterioresRef = useRef(totalJogadores);
+  const ladoPorCorRef = useRef({ branco: 'top', preto: 'bottom' });
+  const gradeRef = useRef(grade); // sempre a grade que está na tela (usada pelos listeners do socket)
+  gradeRef.current = grade;
+  const timersAnimacaoRef = useRef([]);
+  const estadoPendenteRef = useRef(null); // estado final da sequência que está sendo animada
 
   const souAdmin = lider ? lider === socket?.id : totalJogadores === 1;
   const minhaCor = souAdmin ? corAdmin : corConvidado;
   const meuTurno =
-    fase === 'JOGANDO' && totalJogadores >= 2 && turnoCor === minhaCor;
+    fase === 'JOGANDO' && totalJogadores >= 2 && turnoCor === minhaCor && !animando;
+
+  // Garante que cada jogador sempre veja suas próprias peças na parte de baixo da tela,
+  // independentemente de ser Admin ou Convidado e de qual cor escolheu.
+  const inverterTabuleiro = useMemo(() => {
+    let ladoEncontrado = null;
+    for (let l = 0; l < TAMANHO; l++) {
+      for (let c = 0; c < TAMANHO; c++) {
+        const p = grade[l][c];
+        if (!p) continue;
+        ladoPorCorRef.current[p.cor] = p.lado;
+        const oposta = p.cor === 'preto' ? 'branco' : 'preto';
+        ladoPorCorRef.current[oposta] = p.lado === 'top' ? 'bottom' : 'top';
+        if (p.cor === minhaCor) {
+          ladoEncontrado = p.lado;
+        }
+      }
+    }
+    const ladoMinhaCor =
+      ladoEncontrado || ladoPorCorRef.current[minhaCor] || (souAdmin ? 'bottom' : 'top');
+    return ladoMinhaCor === 'top';
+  }, [grade, minhaCor, souAdmin]);
 
   // Trilha sonora própria das Damas
   useEffect(() => {
@@ -401,15 +442,15 @@ export default function DamaGame({
 
     if (eventosAnim.movimento) {
       setAnimMovimento({ ...eventosAnim.movimento, key: stamp });
-      setTimeout(() => setAnimMovimento(null), 450);
+      setTimeout(() => setAnimMovimento((a) => (a && a.key === stamp ? null : a)), 450);
     }
     if (eventosAnim.dama) {
       setAnimDama({ ...eventosAnim.dama, key: stamp });
-      setTimeout(() => setAnimDama(null), 900);
+      setTimeout(() => setAnimDama((a) => (a && a.key === stamp ? null : a)), 900);
     }
     if (eventosAnim.eliminada) {
       setAnimEliminada({ ...eventosAnim.eliminada, key: stamp });
-      setTimeout(() => setAnimEliminada(null), 650);
+      setTimeout(() => setAnimEliminada((a) => (a && a.key === stamp ? null : a)), 650);
     }
 
     // Efeitos sonoros detalhados de acordo com o lance
@@ -431,8 +472,16 @@ export default function DamaGame({
     }
   };
 
-  const aplicarEstado = (dados, comAnimacao = false) => {
-    if (!dados) return;
+  // Tempo entre uma casa e a seguinte quando a peça percorre uma sequência de capturas
+  const DURACAO_PASSO_MS = 560;
+
+  const limparTimersAnimacao = () => {
+    timersAnimacaoRef.current.forEach(clearTimeout);
+    timersAnimacaoRef.current = [];
+  };
+
+  // Aplica o estado inteiro de uma vez (sem animar os passos)
+  const aplicarEstadoDireto = (dados) => {
     if (dados.fase) setFase(dados.fase);
     if (dados.corAdmin) setCorAdmin(dados.corAdmin);
     if (dados.corConvidado) setCorConvidado(dados.corConvidado);
@@ -443,11 +492,97 @@ export default function DamaGame({
     if (dados.motivoFim !== undefined) setMotivoFim(dados.motivoFim);
     if (dados.placar) setPlacar(dados.placar);
     setSelecionada(null);
+  };
 
-    if (comAnimacao && dados.ultimaAnimacao) {
-      dispararAnimacoes(dados.ultimaAnimacao, dados);
+  // Se chegar um estado novo no meio de uma animação, conclui a anterior na hora
+  const finalizarAnimacaoPendente = () => {
+    if (!estadoPendenteRef.current) return;
+    limparTimersAnimacao();
+    const pendente = estadoPendenteRef.current;
+    estadoPendenteRef.current = null;
+    setAnimando(false);
+    aplicarEstadoDireto(pendente);
+  };
+
+  // A peça percorre TODAS as casas da sequência, uma por vez (move, captura, move, captura...),
+  // e só no final o estado completo (vez, placar, vitória) é aplicado.
+  const reproduzirSequencia = (gradeAntes, anim, estadoFinal) => {
+    limparTimersAnimacao();
+    estadoPendenteRef.current = estadoFinal;
+    setAnimando(true);
+    setSelecionada(null);
+
+    const atual = clonarGrade(gradeAntes);
+    const quadros = anim.passos.map((p, i) => {
+      const peca = { ...atual[p.deL][p.deC] };
+      atual[p.deL][p.deC] = null;
+
+      let eliminada = null;
+      if (p.capturadaL !== null && p.capturadaL !== undefined) {
+        eliminada = {
+          l: p.capturadaL,
+          c: p.capturadaC,
+          cor: atual[p.capturadaL][p.capturadaC]?.cor || null,
+        };
+        atual[p.capturadaL][p.capturadaC] = null;
+      }
+
+      const ultimo = i === anim.passos.length - 1;
+      const virouDama = ultimo && Boolean(p.virouDama);
+      if (virouDama) peca.dama = true;
+      atual[p.paraL][p.paraC] = peca;
+
+      return {
+        grade: clonarGrade(atual),
+        ultimo,
+        eventos: {
+          movimento: { paraL: p.paraL, paraC: p.paraC },
+          eliminada,
+          dama: virouDama ? { l: p.paraL, c: p.paraC } : null,
+        },
+      };
+    });
+
+    quadros.forEach((q, i) => {
+      timersAnimacaoRef.current.push(
+        setTimeout(() => {
+          setGrade(q.grade);
+          dispararAnimacoes(q.eventos, q.ultimo ? estadoFinal : null);
+        }, i * DURACAO_PASSO_MS)
+      );
+    });
+
+    const virouDamaNoFim = quadros[quadros.length - 1].eventos.dama !== null;
+    timersAnimacaoRef.current.push(
+      setTimeout(() => {
+        estadoPendenteRef.current = null;
+        timersAnimacaoRef.current = [];
+        setAnimando(false);
+        aplicarEstadoDireto(estadoFinal);
+      }, (quadros.length - 1) * DURACAO_PASSO_MS + (virouDamaNoFim ? 900 : 450))
+    );
+  };
+
+  const aplicarEstado = (dados, comAnimacao = false, gradeAntes = null) => {
+    if (!dados) return;
+    finalizarAnimacaoPendente();
+
+    const anim = dados.ultimaAnimacao;
+    const base = gradeAntes || gradeRef.current;
+
+    if (comAnimacao && Array.isArray(anim?.passos) && anim.passos.length > 1 && Array.isArray(base)) {
+      reproduzirSequencia(base, anim, dados);
+      return;
+    }
+
+    aplicarEstadoDireto(dados);
+    if (comAnimacao && anim) {
+      dispararAnimacoes(anim, dados);
     }
   };
+
+  // Limpa os temporizadores ao sair da sala
+  useEffect(() => () => limparTimersAnimacao(), []);
 
   useEffect(() => {
     if (!socket) return;
@@ -546,53 +681,65 @@ export default function DamaGame({
     }
   };
 
+  // Executa a jogada INTEIRA: se a opção escolhida é uma sequência de capturas, todas as peças
+  // do caminho são capturadas de uma vez e a peça termina na casa final que foi clicada.
   const executarMovimento = (mov) => {
+    const passos =
+      mov.tipo === 'captura'
+        ? mov.sequenciaCompleta
+        : [
+            {
+              deL: mov.deL,
+              deC: mov.deC,
+              paraL: mov.paraL,
+              paraC: mov.paraC,
+              capturadaL: null,
+              capturadaC: null,
+              virouDama: mov.virouDama,
+            },
+          ];
+
     const proxGrade = clonarGrade(grade);
     const pecaMovida = { ...proxGrade[mov.deL][mov.deC] };
     proxGrade[mov.deL][mov.deC] = null;
 
-    let animEventos = {
-      movimento: { paraL: mov.paraL, paraC: mov.paraC },
-      dama: null,
-      eliminada: null,
-    };
+    const ultimoPasso = passos[passos.length - 1];
+    const passosAnim = [];
+    let ultimaEliminada = null;
 
-    if (mov.tipo === 'captura') {
-      const pecaEliminada = proxGrade[mov.capturadaL][mov.capturadaC];
-      proxGrade[mov.capturadaL][mov.capturadaC] = null;
-      animEventos.eliminada = {
-        l: mov.capturadaL,
-        c: mov.capturadaC,
-        cor: pecaEliminada?.cor || null,
-      };
+    for (const p of passos) {
+      let eliminada = null;
+      if (p.capturadaL !== null && p.capturadaL !== undefined) {
+        const pecaEliminada = proxGrade[p.capturadaL][p.capturadaC];
+        eliminada = { l: p.capturadaL, c: p.capturadaC, cor: pecaEliminada?.cor || null };
+        proxGrade[p.capturadaL][p.capturadaC] = null;
+        ultimaEliminada = eliminada;
+      }
+      passosAnim.push({
+        deL: p.deL,
+        deC: p.deC,
+        paraL: p.paraL,
+        paraC: p.paraC,
+        capturadaL: p.capturadaL ?? null,
+        capturadaC: p.capturadaC ?? null,
+        virouDama: Boolean(p.virouDama),
+      });
     }
 
-    const virouDamaAgora = devePromoverDama(pecaMovida, mov.paraL);
-    if (virouDamaAgora) {
-      pecaMovida.dama = true;
-      animEventos.dama = { l: mov.paraL, c: mov.paraC };
-    }
-
+    // A peça só vira Dama se terminar a jogada na última linha
+    const virouDamaAgora = Boolean(ultimoPasso.virouDama);
+    if (virouDamaAgora) pecaMovida.dama = true;
     proxGrade[mov.paraL][mov.paraC] = pecaMovida;
 
-    // Na Regra Brasileira, se houve captura e a peça NÃO acabou de virar Dama,
-    // verifica se ainda há sequência de captura contínua a partir da nova posição.
-    // Se acabou de virar Dama, a jogada encerra e a vez passa imediatamente ao outro jogador.
-    let proximaCor = turnoCor === 'preto' ? 'branco' : 'preto';
-    let proximoTurnoMantido = false;
+    const animEventos = {
+      passos: passosAnim, // a tela de quem joga e a do adversário percorrem estes passos em ordem
+      movimento: { paraL: mov.paraL, paraC: mov.paraC },
+      dama: virouDamaAgora ? { l: mov.paraL, c: mov.paraC } : null,
+      eliminada: ultimaEliminada,
+    };
 
-    if (mov.tipo === 'captura' && !virouDamaAgora) {
-      const seqsRestantes = encontrarSequenciasCaptura(
-        proxGrade,
-        mov.paraL,
-        mov.paraC,
-        pecaMovida
-      );
-      if (seqsRestantes.length > 0) {
-        proximaCor = turnoCor;
-        proximoTurnoMantido = true;
-      }
-    }
+    // A sequência é sempre completa (lei da maioria), então a vez passa ao adversário
+    const proximaCor = turnoCor === 'preto' ? 'branco' : 'preto';
 
     // Verifica condição de vitória do próximo jogador
     const contagem = contarPecasPorCor(proxGrade);
@@ -604,24 +751,22 @@ export default function DamaGame({
     let novoMotivo = '';
     const novoPlacar = { ...placar };
 
-    if (!proximoTurnoMantido) {
-      const legalidadeProximo = calcularMovimentosLegais(proxGrade, proximaCor);
-      const contagemProximo = proximaCor === 'preto' ? contagem.preto : contagem.branco;
+    const legalidadeProximo = calcularMovimentosLegais(proxGrade, proximaCor);
+    const contagemProximo = proximaCor === 'preto' ? contagem.preto : contagem.branco;
 
-      if (contagemProximo === 0 || legalidadeProximo.movimentosPorOrigem.size === 0) {
-        novaFase = 'FINALIZADO';
-        novoVencedorCor = minhaCor;
-        novoVencedorPapel = souAdmin ? 'admin' : 'convidado';
-        novoMotivo =
-          contagemProximo === 0
-            ? `Todas as peças ${corAdversaria === 'preto' ? 'pretas' : 'brancas'} foram eliminadas!`
-            : `O jogador com peças ${corAdversaria === 'preto' ? 'pretas' : 'brancas'} ficou sem movimentos válidos.`;
+    if (contagemProximo === 0 || legalidadeProximo.movimentosPorOrigem.size === 0) {
+      novaFase = 'FINALIZADO';
+      novoVencedorCor = minhaCor;
+      novoVencedorPapel = souAdmin ? 'admin' : 'convidado';
+      novoMotivo =
+        contagemProximo === 0
+          ? `Todas as peças ${corAdversaria === 'preto' ? 'pretas' : 'brancas'} foram eliminadas!`
+          : `O jogador com peças ${corAdversaria === 'preto' ? 'pretas' : 'brancas'} ficou sem movimentos válidos.`;
 
-        if (novoVencedorPapel === 'admin') {
-          novoPlacar.admin += 1;
-        } else {
-          novoPlacar.convidado += 1;
-        }
+      if (novoVencedorPapel === 'admin') {
+        novoPlacar.admin += 1;
+      } else {
+        novoPlacar.convidado += 1;
       }
     }
 
@@ -639,7 +784,8 @@ export default function DamaGame({
       ultimaAnimacao: animEventos,
     };
 
-    aplicarEstado(novoEstado, true);
+    // Quem joga vê a peça percorrer o caminho a partir da grade de ANTES da jogada
+    aplicarEstado(novoEstado, true, grade);
     socket?.emit('acao-jogo', { codigoSala, dados: novoEstado });
   };
 
@@ -849,7 +995,7 @@ export default function DamaGame({
                   <strong className="text-emerald-400">Partida encerrada</strong>
                 ) : (
                   <strong className={meuTurno ? 'text-emerald-400' : 'text-slate-300'}>
-                    {meuTurno ? 'Sua vez!' : `Vez de ${nomeJogadorTurno}`}
+                    {animando ? 'Movendo as peças...' : meuTurno ? 'Sua vez!' : `Vez de ${nomeJogadorTurno}`}
                   </strong>
                 )}
               </div>
@@ -860,17 +1006,22 @@ export default function DamaGame({
                 Captura obrigatória (Regra Brasileira): sequência de{' '}
                 <strong>{legalidade.maiorQuantidadeCapturas}</strong>{' '}
                 {legalidade.maiorQuantidadeCapturas === 1 ? 'peça' : 'peças'}.
+                {legalidade.maiorQuantidadeCapturas > 1 &&
+                  ' Clique na casa FINAL: a peça percorre o caminho sozinha e captura todas.'}
               </div>
             )}
 
-            {/* Grade 8x8 */}
+            {/* Grade 8x8 (sempre orientada com as peças do jogador local na parte de baixo) */}
             <div
               className={`aspect-square max-w-md mx-auto bg-slate-950 p-2 rounded-xl border grid grid-cols-8 grid-rows-8 gap-0.5 select-none mb-5 transition-shadow ${
                 meuTurno ? 'border-emerald-500/50 shadow-[0_0_25px_rgba(16,185,129,0.15)]' : 'border-slate-700'
               }`}
             >
-              {grade.map((linha, l) =>
-                linha.map((peca, c) => {
+              {Array.from({ length: TAMANHO }, (_, lVisual) =>
+                Array.from({ length: TAMANHO }, (__, cVisual) => {
+                  const l = inverterTabuleiro ? TAMANHO - 1 - lVisual : lVisual;
+                  const c = inverterTabuleiro ? TAMANHO - 1 - cVisual : cVisual;
+                  const peca = grade[l][c];
                   const escura = eCasaEscura(l, c);
                   const estaSelecionada =
                     selecionada && selecionada.l === l && selecionada.c === c;
@@ -895,6 +1046,11 @@ export default function DamaGame({
                       key={`${l}-${c}`}
                       type="button"
                       onClick={() => clicarCasa(l, c)}
+                      title={
+                        movDestino?.tipo === 'captura' && movDestino.totalCapturasSequencia > 1
+                          ? `Capturar ${movDestino.totalCapturasSequencia} peças de uma vez`
+                          : undefined
+                      }
                       disabled={!escura || (!movDestino && !podeSelecionarOrigem)}
                       className={`relative flex items-center justify-center rounded-sm transition ${
                         escura
