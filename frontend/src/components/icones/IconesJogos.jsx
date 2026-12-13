@@ -637,3 +637,63 @@ export function IconeQuebraCabeca({ size = 64, className = '' }) {
     </svg>
   );
 }
+
+export function IconeHillside({ size = 64, className = '' }) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 64 64" className={className} aria-hidden="true">
+      <defs>
+        <linearGradient id="ico-hill-ceu" x1="0" y1="0" x2="0" y2="1">
+          <stop offset="0" stopColor="#0f172a" />
+          <stop offset="1" stopColor="#1e3a5f" />
+        </linearGradient>
+        <linearGradient id="ico-hill-morro" x1="0" y1="0" x2="1" y2="1">
+          <stop offset="0" stopColor="#10b981" />
+          <stop offset="1" stopColor="#065f46" />
+        </linearGradient>
+      </defs>
+      {/* Fundo arredondado */}
+      <rect
+        x="6"
+        y="6"
+        width="52"
+        height="52"
+        rx="11"
+        fill="url(#ico-hill-ceu)"
+        stroke="#fbbf24"
+        strokeWidth="2.4"
+      />
+      {/* Montanha ao fundo */}
+      <path
+        d="M8,43 L23,24 L36,37 L46,27 L56,41 V50 H8 Z"
+        fill="rgba(56, 189, 248, 0.22)"
+      />
+      {/* Colina principal */}
+      <path
+        d="M8,52 Q26,48 39,35 T56,24 V52 A4,4 0 0,1 52,56 H12 A4,4 0 0,1 8,52 Z"
+        fill="url(#ico-hill-morro)"
+      />
+      {/* Grama da superfície */}
+      <path
+        d="M8,51 Q26,47 39,34 T56,23"
+        fill="none"
+        stroke="#4ade80"
+        strokeWidth="2.5"
+        strokeLinecap="round"
+      />
+      {/* Carro subindo a ladeira inclinado */}
+      <g transform="translate(33, 31) rotate(-32)">
+        {/* Chama de nitro N2O */}
+        <polygon points="-14,-2 -23,-4 -18,0 -22,3 -14,2" fill="#38bdf8" />
+        {/* Capacete do piloto */}
+        <circle cx="-1" cy="-9.5" r="3.4" fill="#fde047" stroke="#0f172a" strokeWidth="1" />
+        {/* Carroceria */}
+        <rect x="-13" y="-7" width="26" height="8.5" rx="3" fill="#ef4444" stroke="#fecaca" strokeWidth="1.2" />
+        {/* Cabine / capô */}
+        <rect x="-6" y="-11" width="12" height="4.5" rx="2" fill="#f59e0b" />
+        {/* Rodas */}
+        <circle cx="-8" cy="3.5" r="4.3" fill="#0f172a" stroke="#e2e8f0" strokeWidth="1.5" />
+        <circle cx="8" cy="3.5" r="4.3" fill="#0f172a" stroke="#e2e8f0" strokeWidth="1.5" />
+      </g>
+    </svg>
+  );
+}

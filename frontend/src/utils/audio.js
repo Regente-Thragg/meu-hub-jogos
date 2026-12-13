@@ -274,6 +274,46 @@ export function tocarSom(tipo, opcoes = {}) {
       break;
     }
 
+    // Efeitos adicionais de corrida (Hillside Drive Racing)
+    case 'largada-corrida':
+      tocarNota({ freq: 440, duracao: 0.14, tipo: 'sine', volume: 0.15 });
+      tocarNota({ freq: 880, duracao: 0.3, atraso: 0.16, tipo: 'triangle', volume: 0.18 });
+      break;
+
+    case 'combustivel':
+      tocarNota({ freq: 390, freqFinal: 580, duracao: 0.11, tipo: 'sine', volume: 0.15 });
+      tocarNota({
+        freq: 580,
+        freqFinal: 790,
+        duracao: 0.15,
+        atraso: 0.09,
+        tipo: 'triangle',
+        volume: 0.16,
+      });
+      break;
+
+    case 'turbo':
+      tocarNota({
+        freq: 250,
+        freqFinal: 940,
+        duracao: 0.48,
+        tipo: 'sawtooth',
+        volume: 0.15,
+        filtroHz: 2200,
+      });
+      break;
+
+    case 'capotar':
+      tocarNota({
+        freq: 170,
+        freqFinal: 48,
+        duracao: 0.28,
+        tipo: 'sawtooth',
+        volume: 0.18,
+        filtroHz: 850,
+      });
+      break;
+
     default:
       tocarNota({ freq: 520, duracao: 0.08, tipo: 'sine', volume: 0.1 });
       break;

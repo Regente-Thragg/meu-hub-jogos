@@ -13,6 +13,7 @@ import UnoGame from './uno/UnoGame';
 import BatalhaNavalGame from './batalha-naval/BatalhaNavalGame';
 import PPTGame from './pedra-papel-tesoura/PPTGame';
 import QuebraCabecaGame from './quebra-cabeca/QuebraCabecaGame';
+import HillsideGame from './hillside-drive/HillsideGame';
 import {
   IconeOrigami,
   IconeStop,
@@ -29,6 +30,7 @@ import {
   IconeBatalhaNaval,
   IconePPT,
   IconeQuebraCabeca,
+  IconeHillside,
 } from '../components/icones/IconesJogos';
 
 // =====================================================================
@@ -251,6 +253,20 @@ export const JOGOS = [
       borda: 'hover:border-emerald-500/60',
       botao: 'bg-emerald-600 hover:bg-emerald-500 text-white',
       chip: 'text-emerald-300',
+    },
+  },
+  {
+    id: 'hillside',
+    nome: 'Summit Rush Racing',
+    descricao: 'Encare morros, pedras, troncos, cachoeiras e cavernas subterrâneas com 4 veículos exclusivos, manobras no ar e Nitro (N2O).',
+    jogadores: '1 a 4 jogadores',
+    Icone: IconeHillside,
+    Componente: HillsideGame,
+    tema: {
+      faixa: 'from-amber-500/25 to-emerald-500/5',
+      borda: 'hover:border-amber-500/60',
+      botao: 'bg-amber-500 hover:bg-amber-400 text-slate-900',
+      chip: 'text-amber-300',
     },
   },
 ];

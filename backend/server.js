@@ -33,6 +33,7 @@ const LIMITES = {
   'batalha-naval': 2,
   'pedra-papel-tesoura': 3,
   'quebra-cabeca': 1,
+  hillside: 4,
 };
 
 // Tempo (ms) que a vaga de quem desconectou fica reservada antes de ser liberada
@@ -1091,6 +1092,7 @@ io.on('connection', (socket) => {
       estadoBatalhaNaval: jogo === 'batalha-naval' ? null : null,
       estadoPPT: jogo === 'pedra-papel-tesoura' ? null : null,
       estadoQuebraCabeca: jogo === 'quebra-cabeca' ? null : null,
+      estadoHillside: jogo === 'hillside' ? null : null,
     });
     socket.emit('sala-criada', {
       codigoSala,
@@ -1221,6 +1223,10 @@ io.on('connection', (socket) => {
     if (sala.jogo === 'quebra-cabeca' && sala.estadoQuebraCabeca) {
       socket.emit('atualizar-jogo', sala.estadoQuebraCabeca);
     }
+
+    if (sala.jogo === 'hillside' && sala.estadoHillside) {
+      socket.emit('atualizar-jogo', sala.estadoHillside);
+    }
   });
 
   socket.on('sair-sala', () => sairDaSala(socket));
@@ -1241,6 +1247,9 @@ io.on('connection', (socket) => {
       if (sala.jogo === 'batalha-naval') sala.estadoBatalhaNaval = dados;
       if (sala.jogo === 'pedra-papel-tesoura') sala.estadoPPT = dados;
       if (sala.jogo === 'quebra-cabeca') sala.estadoQuebraCabeca = dados;
+      if (sala.jogo === 'hillside' && dados?.tipo !== 'PROGRESSO') {
+        sala.estadoHillside = dados;
+      }
       io.to(codigoSala).emit('atualizar-jogo', dados);
     }
   });
