@@ -1,10 +1,11 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { Volume2, VolumeX } from 'lucide-react';
+import { Volume2, VolumeX, Sparkles } from 'lucide-react';
 import { socket } from './services/socket';
 import { JOGOS } from './games/catalogo';
 import ToastContainer from './components/Toast';
 import MenuJogos from './components/MenuJogos';
 import Ajuda from './components/Ajuda';
+import CentralComunicados from './components/CentralComunicados';
 import {
   iniciarTrilha,
   pararTrilha,
@@ -15,6 +16,8 @@ import {
 
 // Sala atual guardada na aba, para retomar depois de recarregar ou reconectar
 const CHAVE_SESSAO = 'hub:sala';
+const CHAVE_VERSAO_VISTA = 'hub:ultima_versao_vista';
+const VERSAO_ATUAL_HUB = 'v2.5';
 
 const ehJogoSolo = (idJogo) => {
   if (!idJogo) return false;
@@ -51,6 +54,14 @@ export default function App() {
   const [inputSala, setInputSala] = useState('');
   const [emJogo, setEmJogo] = useState(false);
   const [ajudaAberta, setAjudaAberta] = useState(false);
+  const [comunicadosAbertos, setComunicadosAbertos] = useState(false);
+  const [temNovidadeNaoLida, setTemNovidadeNaoLida] = useState(() => {
+    try {
+      return localStorage.getItem(CHAVE_VERSAO_VISTA) !== VERSAO_ATUAL_HUB;
+    } catch {
+      return true;
+    }
+  });
   const [jogoAtual, setJogoAtual] = useState(''); // id do jogo (veja src/games/catalogo.js)
   const [modoSoloAtivo, setModoSoloAtivo] = useState(false);
   const [totalJogadores, setTotalJogadores] = useState(1);
@@ -96,6 +107,17 @@ export default function App() {
     }
   };
 
+  const abrirComunicados = () => {
+    tocarSom('clique');
+    setComunicadosAbertos(true);
+    setTemNovidadeNaoLida(false);
+    try {
+      localStorage.setItem(CHAVE_VERSAO_VISTA, VERSAO_ATUAL_HUB);
+    } catch {
+      /* ignora */
+    }
+  };
+
   useEffect(() => {
     // Se existe uma sala guardada, pede ao servidor para devolver a vaga
     const tentarRetomarSessao = () => {
@@ -121,6 +143,7 @@ export default function App() {
       const total = totalJogadores ?? 1;
       totalRef.current = total;
       setAjudaAberta(false);
+      setComunicadosAbertos(false);
       setModoSoloAtivo(false);
       setCodigoSala(codigoSala);
       setLider(lider);
@@ -136,6 +159,7 @@ export default function App() {
     socket.on('sala-entrada', ({ codigoSala, lider, totalJogadores, jogo }) => {
       totalRef.current = totalJogadores;
       setAjudaAberta(false);
+      setComunicadosAbertos(false);
       setModoSoloAtivo(false);
       setCodigoSala(codigoSala);
       setLider(lider);
@@ -151,6 +175,7 @@ export default function App() {
     socket.on('sala-reconectada', ({ codigoSala, lider, totalJogadores, jogo }) => {
       totalRef.current = totalJogadores;
       setAjudaAberta(false);
+      setComunicadosAbertos(false);
       setModoSoloAtivo(false);
       setCodigoSala(codigoSala);
       setLider(lider);
@@ -235,6 +260,7 @@ export default function App() {
     if (ehJogoSolo(idJogo)) {
       limparSessao();
       setAjudaAberta(false);
+      setComunicadosAbertos(false);
       setModoSoloAtivo(true);
       setCodigoSala('');
       setLider('');
@@ -265,6 +291,7 @@ export default function App() {
     limparSessao();
     setEmJogo(false);
     setAjudaAberta(false);
+    setComunicadosAbertos(false);
     setModoSoloAtivo(false);
     setCodigoSala('');
     setLider('');
@@ -281,6 +308,40 @@ export default function App() {
   };
 
   const JogoAtual = JOGOS.find((j) => j.id === jogoAtual)?.Componente;
+
+  // Novidades e Áudio: agora são entregues ao MenuJogos, que os mostra ao lado do status "Conectado"
+  const acoesTopo = (
+    <div className="flex items-center gap-1.5">
+      <button
+        type="button"
+        onClick={abrirComunicados}
+        title="Novidades e atualizações do Hub"
+        aria-label="Novidades e atualizações do Hub"
+        className="relative flex items-center gap-1.5 bg-slate-800/95 hover:bg-slate-700 border border-slate-700 hover:border-emerald-500/50 px-2.5 xl:px-3 py-1.5 rounded-full text-xs text-slate-200 shadow-lg backdrop-blur-sm transition cursor-pointer"
+      >
+        <Sparkles size={16} className="text-amber-400" />
+        <span className="hidden xl:inline">Novidades</span>
+        {temNovidadeNaoLida && (
+          <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse" />
+        )}
+      </button>
+
+      <button
+        type="button"
+        onClick={handleAlternarSomMenu}
+        title={mudo ? 'Ativar trilha e efeitos sonoros' : 'Silenciar som do hub'}
+        aria-label={mudo ? 'Ativar trilha e efeitos sonoros' : 'Silenciar som do hub'}
+        className="flex items-center gap-1.5 bg-slate-800/95 hover:bg-slate-700 border border-slate-700 px-2.5 xl:px-3 py-1.5 rounded-full text-xs text-slate-300 shadow-lg backdrop-blur-sm transition cursor-pointer"
+      >
+        {mudo ? (
+          <VolumeX size={16} className="text-rose-400" />
+        ) : (
+          <Volume2 size={16} className="text-emerald-400" />
+        )}
+        <span className="hidden xl:inline">{mudo ? 'Mudo' : 'Som'}</span>
+      </button>
+    </div>
+  );
 
   if (reconectando) {
     return (
@@ -304,23 +365,6 @@ export default function App() {
   return (
     <>
       <ToastContainer toasts={toasts} remover={removerToast} />
-
-      {/* Controle global de áudio fora das partidas (cada jogo possui o seu próprio botão interno) */}
-      {!emJogo && (
-        <button
-          type="button"
-          onClick={handleAlternarSomMenu}
-          title={mudo ? 'Ativar trilha e efeitos sonoros' : 'Silenciar som do hub'}
-          className="fixed top-4 right-4 z-40 flex items-center gap-1.5 bg-slate-800/95 hover:bg-slate-700 border border-slate-700 px-3 py-1.5 rounded-full text-xs text-slate-300 shadow-lg backdrop-blur-sm transition cursor-pointer"
-        >
-          {mudo ? (
-            <VolumeX size={16} className="text-rose-400" />
-          ) : (
-            <Volume2 size={16} className="text-emerald-400" />
-          )}
-          <span className="hidden sm:inline">{mudo ? 'Mudo' : 'Som'}</span>
-        </button>
-      )}
 
       {/* Faixa de aviso quando a conexão cai no meio de uma partida multiplayer */}
       {emJogo && !modoSoloAtivo && !conectado && (
@@ -351,8 +395,15 @@ export default function App() {
           setInputSala={setInputSala}
           aoEntrarSala={entrarSala}
           aoAbrirAjuda={() => setAjudaAberta(true)}
+          acoesTopo={acoesTopo}
         />
       )}
+
+      {/* Gaveta lateral com o histórico completo de atualizações do Hub */}
+      <CentralComunicados
+        aberto={comunicadosAbertos}
+        onFechar={() => setComunicadosAbertos(false)}
+      />
     </>
   );
 }

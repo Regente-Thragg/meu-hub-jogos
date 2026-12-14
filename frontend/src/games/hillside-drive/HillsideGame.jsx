@@ -34,7 +34,7 @@ import {
 
 const NOME_JOGO = 'Summit Rush Racing';
 const CHAVE_CONFIG_HILLSIDE = 'hub:summit-rush:config';
-const GRAVIDADE = 150; // px/s² (≈ 9,4 m/s² com 16 px/m)
+const GRAVIDADE = 400; // px/s² (≈ 25 m/s²: queda firme, sem flutuar)
 
 const lerConfigSalva = () => {
   try {
@@ -1153,7 +1153,7 @@ export default function HillsideGame({
           const faixa = (pista.impulsos || []).find((p) => est.x >= p.x0 && est.x <= p.x1);
           if (faixa && est.noChao) {
             est.impulsoAte = agoraMs + 300;
-            const alvoImpulso = velMaxBase * 1.3;
+            const alvoImpulso = velMaxBase * 1.12;
             if (est.vx < alvoImpulso) est.vx = Math.min(alvoImpulso, est.vx + 46 * dt);
             if (est.ultimoImpulso !== faixa.x0) {
               est.ultimoImpulso = faixa.x0;
@@ -1163,7 +1163,7 @@ export default function HillsideGame({
             }
           }
           const noImpulso = agoraMs < (est.impulsoAte || 0);
-          const velTeto = noImpulso ? velMax * 1.3 : velMax;
+          const velTeto = noImpulso ? velMax * 1.12 : velMax;
 
           // ---------------------------------------------------------------
           // B. SOLO, DECOLAGEM E QUEDA (subpassos: estável mesmo em alta velocidade)
@@ -1216,7 +1216,8 @@ export default function HillsideGame({
               const yDepois = superf(est.x) - alturaCentroVeiculo;
 
               const vyNecessario = (yDepois - yAntes) / sdt;
-              const vyBalistico = est.vy + GRAVIDADE * sdt;
+              // Quanto mais rápido, mais o carro "gruda" no chão (downforce): cristas suaves não lançam mais
+              const vyBalistico = est.vy + (GRAVIDADE + est.vx * 9) * sdt;
 
               // O chão "foge" mais rápido que a queda livre => decola (topo de rampa, crista, penhasco)
               if (est.vx > 5 && vyNecessario > vyBalistico + 5) {
@@ -1231,7 +1232,7 @@ export default function HillsideGame({
               }
             } else {
               // NO AR: gravidade constante, pouco arrasto e rotação que se conserva
-              est.vy += GRAVIDADE * sdt;
+              est.vy += GRAVIDADE * sdt * (est.vy > 0 ? 1.3 : 1); // desce mais rápido do que sobe
               est.vx *= Math.pow(0.992, sdt * 10);
               const xAnt = est.x;
               est.x = Math.max(2, est.x + est.vx * sdt);
@@ -1244,7 +1245,7 @@ export default function HillsideGame({
                 est.velAngular *= 0.5;
               }
 
-              const torqueAr = (carro.controleAr || 5.2) * 1.5;
+              const torqueAr = (carro.controleAr || 5.2) * 1.8;
               if (acelerar) est.velAngular -= torqueAr * sdt; // Backflip
               if (frear) est.velAngular += torqueAr * sdt; // Frontflip
               if (!acelerar && !frear && est.vx > 3) {

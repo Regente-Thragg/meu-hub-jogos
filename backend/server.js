@@ -923,6 +923,135 @@ function categoriasStopValidas(categorias) {
 }
 
 // ---------------------------------------------------------------------
+// BATALHA NAVAL (lógica autoritativa no servidor: as frotas ficam escondidas)
+// ---------------------------------------------------------------------
+const NAVAL_MODOS = {
+  classico: {
+    permitirEncostar: true,
+    frota: [['pa-1', 5], ['en-1', 4], ['cr-1', 3], ['sb-1', 3], ['ds-1', 2]],
+  },
+  tradicional: {
+    permitirEncostar: false,
+    frota: [
+      ['en-1', 4], ['cr-1', 3], ['cr-2', 3], ['sb-1', 2], ['sb-2', 2], ['sb-3', 2],
+      ['rb-1', 1], ['rb-2', 1], ['rb-3', 1], ['rb-4', 1],
+    ],
+  },
+};
+const NAVAL_LETRAS = 'ABCDEFGHIJ';
+
+function novoNaval(modoId = 'classico', placar = { admin: 0, convidado: 0 }, numeroPartida = 1) {
+  return {
+    modoId,
+    placar,
+    numeroPartida,
+    fase: 'POSICIONAMENTO',
+    turnoPapel: numeroPartida % 2 === 1 ? 'admin' : 'convidado',
+    vencedorPapel: null,
+    frotas: { admin: null, convidado: null },
+    disparos: { admin: [], convidado: [] },
+    afundados: { admin: [], convidado: [] },
+    ultimoTiro: null,
+  };
+}
+
+function obterNaval(sala) {
+  if (!sala.naval) sala.naval = novoNaval();
+  return sala.naval;
+}
+
+function papelNaval(sala, id) {
+  return id === sala.liderAtual ? 'admin' : 'convidado';
+}
+
+function validarFrotaNaval(modoId, navios) {
+  const cfg = NAVAL_MODOS[modoId];
+  if (!cfg || !Array.isArray(navios) || navios.length !== cfg.frota.length) return null;
+
+  const ocupadas = new Map();
+  const saida = [];
+  for (const [uid, tamanho] of cfg.frota) {
+    const n = navios.find((x) => x && x.uid === uid);
+    if (!n || !Array.isArray(n.celulas) || n.celulas.length !== tamanho) return null;
+    const cel = n.celulas.map((c) => ({ l: Number(c?.l), c: Number(c?.c) }));
+    if (cel.some((c) => !Number.isInteger(c.l) || !Number.isInteger(c.c) || c.l < 0 || c.l > 9 || c.c < 0 || c.c > 9)) {
+      return null;
+    }
+    const ord = [...cel].sort((a, b) => a.l - b.l || a.c - b.c);
+    const emLinha =
+      ord.every((c, i) => c.l === ord[0].l && c.c === ord[0].c + i) ||
+      ord.every((c, i) => c.c === ord[0].c && c.l === ord[0].l + i);
+    if (!emLinha) return null;
+    for (const c of ord) {
+      const chave = `${c.l},${c.c}`;
+      if (ocupadas.has(chave)) return null;
+      ocupadas.set(chave, uid);
+    }
+    saida.push({
+      uid,
+      nome: String(n.nome || uid).slice(0, 40),
+      tamanho,
+      cor: String(n.cor || '').slice(0, 80),
+      celulas: ord,
+    });
+  }
+
+  if (!cfg.permitirEncostar) {
+    for (const [chave, uid] of ocupadas) {
+      const [l, c] = chave.split(',').map(Number);
+      for (let dl = -1; dl <= 1; dl += 1) {
+        for (let dc = -1; dc <= 1; dc += 1) {
+          const outro = ocupadas.get(`${l + dl},${c + dc}`);
+          if (outro && outro !== uid) return null;
+        }
+      }
+    }
+  }
+  return saida;
+}
+
+function visaoNaval(sala, id, comTiro) {
+  const n = obterNaval(sala);
+  const meu = papelNaval(sala, id);
+  const op = meu === 'admin' ? 'convidado' : 'admin';
+  const reveladas =
+    n.fase === 'FINALIZADO'
+      ? n.frotas[op] || []
+      : (n.frotas[op] || []).filter((s) => n.afundados[op].includes(s.uid));
+  return {
+    modoId: n.modoId,
+    fase: n.fase,
+    turnoPapel: n.turnoPapel,
+    vencedorPapel: n.vencedorPapel,
+    placar: n.placar,
+    numeroPartida: n.numeroPartida,
+    prontoAdmin: !!n.frotas.admin,
+    prontoConvidado: !!n.frotas.convidado,
+    disparosAdmin: n.disparos.admin,
+    disparosConvidado: n.disparos.convidado,
+    naviosAfundadosAdmin: n.afundados.admin,
+    naviosAfundadosConvidado: n.afundados.convidado,
+    minhaFrotaSalva: n.frotas[meu] || [],
+    frotaReveladaOponente: reveladas,
+    ...(comTiro && n.ultimoTiro ? { ultimoTiro: n.ultimoTiro } : {}),
+  };
+}
+
+function emitirNaval(sala, comTiro = false) {
+  for (const id of sala.jogadores) {
+    io.to(id).emit('estado-batalha-naval', visaoNaval(sala, id, comTiro));
+  }
+}
+
+// Se alguém sai no meio da partida, volta ao posicionamento (mantém placar e modo)
+function resetarNavalPorSaida(sala) {
+  if (!sala.naval || sala.jogadores.length >= 2) return;
+  const n = sala.naval;
+  sala.naval = novoNaval(n.modoId, n.placar, n.numeroPartida);
+  emitirNaval(sala);
+}
+
+// ---------------------------------------------------------------------
 // IDENTIDADE E RECONEXÃO
 // ---------------------------------------------------------------------
 function idJogador(socket) {
@@ -1015,6 +1144,7 @@ function removerJogador(codigo, sala, id) {
   });
 
   sincronizarListaJogadoresNosJogos(codigo, sala);
+  resetarNavalPorSaida(sala);
 
   if (sala.stop) {
     sala.stop.prontos.delete(id);
@@ -1252,6 +1382,111 @@ io.on('connection', (socket) => {
       }
       io.to(codigoSala).emit('atualizar-jogo', dados);
     }
+  });
+
+  // =========================================================
+  // EVENTOS DA BATALHA NAVAL
+  // =========================================================
+  const salaNaval = (codigoSala) => {
+    const sala = salas.get(codigoSala);
+    if (!sala || sala.jogo !== 'batalha-naval' || !sala.jogadores.includes(socket.id)) return null;
+    return sala;
+  };
+
+  socket.on('sincronizar-batalha-naval', ({ codigoSala } = {}) => {
+    const sala = salaNaval(codigoSala);
+    if (!sala) return;
+    socket.emit('estado-batalha-naval', visaoNaval(sala, socket.id, false));
+  });
+
+  socket.on('configurar-modo-batalha-naval', ({ codigoSala, modoId } = {}) => {
+    const sala = salaNaval(codigoSala);
+    if (!sala || !NAVAL_MODOS[modoId]) return;
+    const n = obterNaval(sala);
+    if (socket.id !== sala.liderAtual || n.fase !== 'POSICIONAMENTO') return;
+    sala.naval = novoNaval(modoId, n.placar, n.numeroPartida);
+    emitirNaval(sala);
+  });
+
+  socket.on('confirmar-frota-batalha-naval', ({ codigoSala, navios } = {}) => {
+    const sala = salaNaval(codigoSala);
+    if (!sala) return;
+    const n = obterNaval(sala);
+    if (n.fase !== 'POSICIONAMENTO') return;
+    const frota = validarFrotaNaval(n.modoId, navios);
+    if (!frota) {
+      socket.emit('erro', { mensagem: 'Posição de frota inválida. Reposicione os navios.' });
+      return;
+    }
+    n.frotas[papelNaval(sala, socket.id)] = frota;
+    emitirNaval(sala);
+  });
+
+  // O Admin inicia a batalha quando as duas frotas estão prontas
+  socket.on('iniciar-batalha-naval', ({ codigoSala } = {}) => {
+    const sala = salaNaval(codigoSala);
+    if (!sala) return;
+    const n = obterNaval(sala);
+    if (socket.id !== sala.liderAtual || n.fase !== 'POSICIONAMENTO') return;
+    if (sala.jogadores.length < 2 || !n.frotas.admin || !n.frotas.convidado) return;
+    n.fase = 'COMBATE';
+    n.vencedorPapel = null;
+    emitirNaval(sala);
+  });
+
+  socket.on('disparar-batalha-naval', ({ codigoSala, l, c } = {}) => {
+    const sala = salaNaval(codigoSala);
+    if (!sala) return;
+    const n = obterNaval(sala);
+    const meu = papelNaval(sala, socket.id);
+    if (n.fase !== 'COMBATE' || n.turnoPapel !== meu || sala.jogadores.length < 2) return;
+    if (!Number.isInteger(l) || !Number.isInteger(c) || l < 0 || l > 9 || c < 0 || c > 9) return;
+    if (n.disparos[meu].some((d) => d.l === l && d.c === c)) return;
+
+    const alvo = meu === 'admin' ? 'convidado' : 'admin';
+    const navio = (n.frotas[alvo] || []).find((s) => s.celulas.some((x) => x.l === l && x.c === c));
+    const disparo = { l, c, acerto: !!navio, afundou: false, nomeNavio: navio ? navio.nome : null };
+    n.disparos[meu].push(disparo);
+
+    if (navio && navio.celulas.every((x) => n.disparos[meu].some((d) => d.l === x.l && d.c === x.c))) {
+      disparo.afundou = true;
+      n.afundados[alvo].push(navio.uid);
+    }
+
+    const quem = meu === 'admin' ? 'Admin' : 'Convidado';
+    const coord = `${NAVAL_LETRAS[l]}${c + 1}`;
+    const resultado = disparo.afundou
+      ? `AFUNDOU o ${navio.nome}!`
+      : disparo.acerto
+      ? 'ACERTOU um navio!'
+      : 'errou, só água.';
+    n.ultimoTiro = {
+      ts: Date.now(),
+      l,
+      c,
+      alvoPapel: alvo,
+      acerto: disparo.acerto,
+      afundou: disparo.afundou,
+      texto: `${quem} disparou em ${coord}: ${resultado}`,
+    };
+
+    if (n.afundados[alvo].length === (n.frotas[alvo] || []).length) {
+      n.fase = 'FINALIZADO';
+      n.vencedorPapel = meu;
+      n.placar = { ...n.placar, [meu]: (n.placar[meu] || 0) + 1 };
+    } else if (!disparo.acerto) {
+      n.turnoPapel = alvo; // acertou: joga de novo; errou: passa a vez
+    }
+    emitirNaval(sala, true);
+  });
+
+  socket.on('nova-rodada-batalha-naval', ({ codigoSala } = {}) => {
+    const sala = salaNaval(codigoSala);
+    if (!sala) return;
+    const n = obterNaval(sala);
+    if (n.fase !== 'FINALIZADO') return;
+    sala.naval = novoNaval(n.modoId, n.placar, n.numeroPartida + 1);
+    emitirNaval(sala);
   });
 
   socket.on('pedir-lideranca', ({ codigoSala }) => {

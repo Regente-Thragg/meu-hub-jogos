@@ -17,6 +17,7 @@ export default function MenuJogos({
   setInputSala,
   aoEntrarSala,
   aoAbrirAjuda,
+  acoesTopo,
 }) {
   const ultimoHoverRef = useRef(0);
   const [filtroNome, setFiltroNome] = useState('');
@@ -36,9 +37,9 @@ export default function MenuJogos({
 
   return (
     <div className="min-h-screen bg-slate-900 text-white">
-      {/* Cabeçalho (com respiro à direita para o botão fixo de Som/Mudo do App.jsx) */}
+      {/* Cabeçalho: Ajuda, status de conexão e, ao lado, Novidades e Som (vindos do App.jsx) */}
       <header className="border-b border-slate-800 bg-slate-900/80 backdrop-blur">
-        <div className="max-w-5xl mx-auto px-4 pr-20 sm:pr-28 xl:pr-4 py-4 flex items-center justify-between gap-3">
+        <div className="max-w-5xl mx-auto px-4 py-4 flex flex-wrap items-center justify-between gap-3">
           <div className="flex items-center gap-3">
             <div className="w-10 h-10 rounded-xl bg-linear-to-br from-emerald-500 to-teal-600 flex items-center justify-center text-xl shadow-lg shrink-0">
               🎲
@@ -49,7 +50,7 @@ export default function MenuJogos({
             </div>
           </div>
 
-          <div className="flex items-center gap-2 shrink-0">
+          <div className="flex flex-wrap items-center gap-2">
             <button
               type="button"
               onClick={() => {
@@ -68,6 +69,8 @@ export default function MenuJogos({
               <span className={`w-2.5 h-2.5 rounded-full ${conectado ? 'bg-emerald-500 animate-pulse' : 'bg-rose-500'}`}></span>
               <span className="text-xs text-slate-300">{conectado ? 'Conectado' : 'Desconectado'}</span>
             </div>
+
+            {acoesTopo}
           </div>
         </div>
       </header>

@@ -58,6 +58,213 @@ export const MODOS_BATALHA_NAVAL = {
   },
 };
 
+// ---------------------------------------------------------------------
+// ÍCONES DAS PARTES DOS NAVIOS (SVG): proa, meio e popa de cada embarcação
+// ---------------------------------------------------------------------
+const PALETA_NAVIO = {
+  pa: { casco: '#4f46e5', conves: '#a5b4fc' },
+  en: { casco: '#0369a1', conves: '#7dd3fc' },
+  cr: { casco: '#0f766e', conves: '#5eead4' },
+  sb: { casco: '#047857', conves: '#6ee7b7' },
+  ds: { casco: '#b45309', conves: '#fcd34d' },
+  rb: { casco: '#c2410c', conves: '#fdba74' },
+};
+
+function tipoDoNavio(n) {
+  const pre = String(n?.uid || '').split('-')[0];
+  if (PALETA_NAVIO[pre]) return pre;
+  const nome = String(n?.nome || '').toLowerCase();
+  if (nome.startsWith('porta')) return 'pa';
+  if (nome.startsWith('encou')) return 'en';
+  if (nome.startsWith('cruz')) return 'cr';
+  if (nome.startsWith('subm')) return 'sb';
+  if (nome.startsWith('destr')) return 'ds';
+  return 'rb';
+}
+
+// A proa fica sempre no fim do navio (direita na horizontal, embaixo na vertical)
+function PecaNavio({ tipo, idx, total, orient = 'H', className = '' }) {
+  const p = PALETA_NAVIO[tipo] || PALETA_NAVIO.cr;
+  const unico = total === 1;
+  const proa = !unico && idx === total - 1;
+  const popa = !unico && idx === 0;
+  const meio = !unico && !proa && !popa && idx === Math.floor((total - 1) / 2);
+  const extra = !unico && !proa && !popa && !meio;
+
+  let casco;
+  let conves;
+  if (tipo === 'sb') {
+    casco = unico
+      ? 'M6 24 Q6 15 16 15 H34 Q44 15 44 24 Q44 33 34 33 H16 Q6 33 6 24Z'
+      : proa
+      ? 'M0 15 H30 Q46 15 46 24 Q46 33 30 33 H0Z'
+      : popa
+      ? 'M48 15 H16 Q4 15 4 24 Q4 33 16 33 H48Z'
+      : 'M0 15 H48 V33 H0Z';
+  } else {
+    casco = unico
+      ? 'M3 14 H30 Q46 16 47 24 Q46 32 30 34 H3Z'
+      : proa
+      ? 'M0 12 H26 Q44 14 48 24 Q44 34 26 36 H0Z'
+      : popa
+      ? 'M48 12 H12 Q3 12 1 17 V31 Q3 36 12 36 H48Z'
+      : 'M0 12 H48 V36 H0Z';
+    conves = unico
+      ? 'M5 18 H30 Q41 19 43 24 Q41 29 30 30 H5Z'
+      : proa
+      ? 'M0 17 H26 Q38 18 42 24 Q38 30 26 31 H0Z'
+      : popa
+      ? 'M48 17 H12 Q5 17 4 20 V28 Q5 31 12 31 H48Z'
+      : 'M0 17 H48 V31 H0Z';
+  }
+
+  const aviao = tipo === 'pa' && (popa || extra);
+  const torreSub = tipo === 'sb' && (meio || (total === 2 && popa));
+
+  return (
+    <svg
+      viewBox="0 0 48 48"
+      className={className}
+      style={{ transform: orient === 'V' ? 'rotate(90deg)' : undefined }}
+      aria-hidden="true"
+    >
+      <path d={casco} fill={p.casco} stroke="#0f172a" strokeOpacity="0.55" strokeWidth="1.5" />
+      {tipo === 'sb' ? (
+        <rect x={popa ? 10 : 0} y="18" width={48 - (popa ? 10 : 0) - (proa ? 12 : 0)} height="3.5" fill="#fff" opacity="0.18" />
+      ) : (
+        <path d={conves} fill={p.conves} opacity="0.92" />
+      )}
+
+      {tipo === 'pa' && (
+        <g>
+          {!aviao && (
+            <line x1={popa ? 8 : 0} x2={proa ? 34 : 48} y1="24" y2="24" stroke="#fff" strokeWidth="1.6" strokeDasharray="5 4" />
+          )}
+          {proa && <path d="M30 18 L40 24 L30 30" fill="none" stroke="#fff" strokeWidth="1.8" />}
+          {meio && (
+            <g>
+              <rect x="14" y="8" width="18" height="10" rx="2" fill="#1e293b" />
+              <rect x="18" y="3" width="3" height="6" fill="#64748b" />
+              <circle cx="27" cy="13" r="2.4" fill="#38bdf8" />
+            </g>
+          )}
+          {aviao && (
+            <path d="M10 24 H38 M28 24 L21 14 M28 24 L21 34 M37 24 L33 19 M37 24 L33 29" stroke="#0f172a" strokeWidth="2.6" strokeLinecap="round" fill="none" />
+          )}
+        </g>
+      )}
+
+      {tipo === 'en' && (
+        <g>
+          {(popa || proa) && (
+            <g>
+              <circle cx="22" cy="24" r="6.5" fill="#1e293b" />
+              <circle cx="22" cy="24" r="3" fill="#64748b" />
+              <rect x="24" y="20.4" width="21" height="2.8" fill="#0f172a" />
+              <rect x="24" y="24.8" width="21" height="2.8" fill="#0f172a" />
+            </g>
+          )}
+          {!popa && !proa && (
+            <g>
+              <rect x="12" y="16" width="24" height="16" rx="3" fill="#334155" />
+              <circle cx="24" cy="24" r="5" fill="#64748b" stroke="#0f172a" strokeWidth="1.2" />
+              <rect x="21" y="10" width="6" height="7" fill="#94a3b8" />
+            </g>
+          )}
+        </g>
+      )}
+
+      {tipo === 'cr' && (
+        <g>
+          {proa && (
+            <g>
+              <circle cx="22" cy="24" r="5.5" fill="#1e293b" />
+              <rect x="24" y="22.6" width="18" height="2.8" fill="#0f172a" />
+            </g>
+          )}
+          {meio && (
+            <g>
+              <rect x="11" y="15" width="24" height="18" rx="3" fill="#334155" />
+              <rect x="14" y="19" width="18" height="5" fill="#bae6fd" />
+              <rect x="22" y="8" width="3" height="8" fill="#94a3b8" />
+            </g>
+          )}
+          {popa && (
+            <g>
+              <circle cx="26" cy="24" r="7" fill="none" stroke="#fff" strokeWidth="1.6" />
+              <path d="M23 20 V28 M29 20 V28 M23 24 H29" stroke="#fff" strokeWidth="1.6" />
+            </g>
+          )}
+        </g>
+      )}
+
+      {tipo === 'sb' && (
+        <g>
+          {torreSub && (
+            <g>
+              <rect x="15" y="7" width="18" height="11" rx="4" fill="#065f46" stroke="#0f172a" strokeOpacity="0.6" />
+              <rect x="23.5" y="0.5" width="2.5" height="7" fill="#94a3b8" />
+              <rect x="23.5" y="0.5" width="8" height="2.5" fill="#94a3b8" />
+            </g>
+          )}
+          {!meio && (
+            <g>
+              <circle cx="17" cy="24" r="3" fill="#bae6fd" stroke="#0f172a" strokeOpacity="0.5" />
+              <circle cx="31" cy="24" r="3" fill="#bae6fd" stroke="#0f172a" strokeOpacity="0.5" />
+            </g>
+          )}
+          {popa && <path d="M7 17 L2 10 L12 15Z M7 31 L2 38 L12 33Z" fill="#064e3b" />}
+        </g>
+      )}
+
+      {tipo === 'ds' && (
+        <g>
+          {proa && (
+            <g>
+              <circle cx="20" cy="24" r="5" fill="#1e293b" />
+              <rect x="22" y="22.6" width="17" height="2.8" fill="#0f172a" />
+            </g>
+          )}
+          {popa && (
+            <g>
+              <rect x="13" y="17" width="16" height="14" rx="3" fill="#334155" />
+              <rect x="19" y="9" width="3" height="9" fill="#94a3b8" />
+              <rect x="33" y="20" width="9" height="3" fill="#0f172a" />
+              <rect x="33" y="25" width="9" height="3" fill="#0f172a" />
+            </g>
+          )}
+        </g>
+      )}
+
+      {tipo === 'rb' && (
+        <g>
+          <rect x="13" y="16" width="17" height="16" rx="3" fill="#fff7ed" stroke="#0f172a" strokeOpacity="0.5" />
+          <rect x="16" y="19" width="11" height="5" fill="#38bdf8" />
+          <rect x="17" y="8" width="7" height="9" fill="#dc2626" />
+          <rect x="16" y="6" width="9" height="3" fill="#111827" />
+          <circle cx="41" cy="24" r="3.2" fill="#1f2937" />
+        </g>
+      )}
+    </svg>
+  );
+}
+
+// Peça de um navio dentro de uma casa específica (descobre proa/meio/popa e orientação)
+function PecaDoNavio({ navio, l, c, className = 'absolute inset-0 w-full h-full pointer-events-none' }) {
+  const ordenadas = [...(navio.celulas || [])].sort((a, b) => a.l - b.l || a.c - b.c);
+  const idx = Math.max(0, ordenadas.findIndex((x) => x.l === l && x.c === c));
+  const orient = ordenadas.length > 1 && ordenadas[0].l !== ordenadas[1].l ? 'V' : 'H';
+  return (
+    <PecaNavio
+      tipo={tipoDoNavio(navio)}
+      idx={idx}
+      total={ordenadas.length || navio.tamanho || 1}
+      orient={orient}
+      className={className}
+    />
+  );
+}
+
 function formatarCoord(l, c) {
   return `${LETRAS_LINHAS[l]}${c + 1}`;
 }
@@ -490,6 +697,16 @@ export default function BatalhaNavalGame({
     });
   };
 
+  const ambosProntos = prontoAdmin && prontoConvidado;
+
+  const iniciarBatalha = () => {
+    if (!souAdmin || fase !== 'POSICIONAMENTO' || !frotaEnviada || totalJogadores < 2) return;
+    tocarSom('inicio-partida');
+    socket?.emit('iniciar-batalha-naval', { codigoSala });
+    // Reenvia a frota: garante que o servidor reavalie o início com as duas frotas registradas
+    socket?.emit('confirmar-frota-batalha-naval', { codigoSala, navios: meusNavios });
+  };
+
   const atirarNoOponente = (l, c) => {
     if (!minhaVez) return;
     const jaAtirouAqui = meusDisparos.some((d) => d.l === l && d.c === c);
@@ -716,9 +933,9 @@ export default function BatalhaNavalGame({
                               ? `${navioObj.nome} (${formatarCoord(l, c)}) - Clique para remover`
                               : formatarCoord(l, c)
                           }
-                          className={`w-6 h-6 sm:w-8 sm:h-8 rounded border transition-all flex items-center justify-center ${
+                          className={`relative overflow-hidden w-6 h-6 sm:w-8 sm:h-8 rounded border transition-all flex items-center justify-center ${
                             navioObj
-                              ? `${navioObj.cor} shadow-sm`
+                              ? 'bg-sky-950/80 border-sky-600/70 shadow-sm'
                               : noPreview
                               ? previewPosicionamento.valido
                                 ? 'bg-emerald-500/45 border-emerald-300 scale-105'
@@ -726,9 +943,7 @@ export default function BatalhaNavalGame({
                               : 'bg-sky-950/70 border-sky-900/80 hover:border-sky-500'
                           } ${frotaEnviada ? 'cursor-default' : 'cursor-pointer'}`}
                         >
-                          {navioObj && (
-                            <span className="w-2 h-2 rounded-full bg-white/80 pointer-events-none" />
-                          )}
+                          {navioObj && <PecaDoNavio navio={navioObj} l={l} c={c} />}
                         </button>
                       );
                     })}
@@ -802,11 +1017,14 @@ export default function BatalhaNavalGame({
                     >
                       <span className="font-semibold">{navio.nome}</span>
                       <div className="flex items-center gap-2">
-                        <div className="flex gap-0.5">
+                        <div className="flex">
                           {Array.from({ length: navio.tamanho }).map((_, i) => (
-                            <span
+                            <PecaNavio
                               key={i}
-                              className={`w-3 h-3 rounded-xs border ${navio.cor}`}
+                              tipo={tipoDoNavio(navio)}
+                              idx={i}
+                              total={navio.tamanho}
+                              className="w-5 h-5"
                             />
                           ))}
                         </div>
@@ -850,8 +1068,24 @@ export default function BatalhaNavalGame({
                     : `Posicione todos os navios (${meusNavios.length}/${modoConfig.frota.length})`}
                 </button>
               ) : (
-                <div className="text-center text-xs text-emerald-300 font-semibold py-2 animate-pulse">
-                  Frota confirmada! Aguardando o oponente finalizar o posicionamento...
+                <div className="space-y-2">
+                  {souAdmin && totalJogadores >= 2 ? (
+                    <button
+                      type="button"
+                      onClick={iniciarBatalha}
+                      disabled={!ambosProntos}
+                      className="w-full bg-amber-500 hover:bg-amber-400 text-slate-900 disabled:bg-slate-700 disabled:text-slate-400 transition font-bold py-3 rounded-xl flex items-center justify-center gap-2 cursor-pointer disabled:cursor-not-allowed shadow-lg"
+                    >
+                      <Crosshair size={18} />
+                      {ambosProntos ? 'Iniciar Batalha!' : 'Aguardando o convidado ficar pronto...'}
+                    </button>
+                  ) : (
+                    <div className="text-center text-xs text-emerald-300 font-semibold py-2 animate-pulse">
+                      {ambosProntos
+                        ? 'Os dois estão prontos! Aguardando o Admin iniciar a batalha...'
+                        : 'Frota confirmada! Aguardando o oponente finalizar o posicionamento...'}
+                    </div>
+                  )}
                 </div>
               )}
             </div>
@@ -981,13 +1215,13 @@ export default function BatalhaNavalGame({
                           <div
                             key={`${l}-${c}`}
                             title={formatarCoord(l, c)}
-                            className={`w-5 h-5 sm:w-7 sm:h-7 rounded border flex items-center justify-center ${
+                            className={`relative overflow-hidden w-5 h-5 sm:w-7 sm:h-7 rounded border flex items-center justify-center ${
                               tiroAqui?.acerto
                                 ? 'bg-rose-600/85 border-rose-300'
                                 : tiroAqui
                                 ? 'bg-slate-800 border-slate-600'
                                 : navioObj
-                                ? navioObj.cor
+                                ? 'bg-sky-950/80 border-sky-600/70'
                                 : 'bg-sky-950/60 border-sky-900/70'
                             } ${
                               animAqui
@@ -997,10 +1231,20 @@ export default function BatalhaNavalGame({
                                 : ''
                             }`}
                           >
+                            {navioObj && (
+                              <PecaDoNavio
+                                navio={navioObj}
+                                l={l}
+                                c={c}
+                                className={`absolute inset-0 w-full h-full pointer-events-none ${
+                                  tiroAqui?.acerto ? 'opacity-45' : ''
+                                }`}
+                              />
+                            )}
                             {tiroAqui?.acerto ? (
-                              <Flame size={13} className="text-amber-200" />
+                              <Flame size={13} className="relative text-amber-200" />
                             ) : tiroAqui ? (
-                              <span className="w-2 h-2 rounded-full bg-sky-400/80" />
+                              <span className="relative w-2 h-2 rounded-full bg-sky-400/80" />
                             ) : null}
                           </div>
                         );
@@ -1070,7 +1314,7 @@ export default function BatalhaNavalGame({
                                 ? `${formatarCoord(l, c)}: ${tiroAqui.acerto ? 'Fogo!' : 'Água'}`
                                 : `Disparar em ${formatarCoord(l, c)}`
                             }
-                            className={`w-5 h-5 sm:w-7 sm:h-7 rounded border flex items-center justify-center transition ${
+                            className={`relative overflow-hidden w-5 h-5 sm:w-7 sm:h-7 rounded border flex items-center justify-center transition ${
                               tiroAqui?.afundou
                                 ? 'bg-amber-600/85 border-amber-300'
                                 : tiroAqui?.acerto
@@ -1078,7 +1322,7 @@ export default function BatalhaNavalGame({
                                 : tiroAqui
                                 ? 'bg-slate-800 border-slate-600'
                                 : navioRevelado
-                                ? `${navioRevelado.cor} opacity-75`
+                                ? 'bg-sky-950/60 border-sky-600/60'
                                 : podeAtirar
                                 ? 'bg-slate-900 border-slate-700 hover:bg-emerald-950 hover:border-emerald-400 hover:scale-105 cursor-pointer'
                                 : 'bg-slate-900/70 border-slate-800 cursor-default'
@@ -1090,12 +1334,22 @@ export default function BatalhaNavalGame({
                                 : ''
                             }`}
                           >
+                            {navioRevelado && (
+                              <PecaDoNavio
+                                navio={navioRevelado}
+                                l={l}
+                                c={c}
+                                className={`absolute inset-0 w-full h-full pointer-events-none ${
+                                  tiroAqui ? 'opacity-40' : 'opacity-90'
+                                }`}
+                              />
+                            )}
                             {tiroAqui?.afundou ? (
-                              <Skull size={13} className="text-white" />
+                              <Skull size={13} className="relative text-white" />
                             ) : tiroAqui?.acerto ? (
-                              <Flame size={13} className="text-amber-200" />
+                              <Flame size={13} className="relative text-amber-200" />
                             ) : tiroAqui ? (
-                              <span className="w-2 h-2 rounded-full bg-sky-400" />
+                              <span className="relative w-2 h-2 rounded-full bg-sky-400" />
                             ) : null}
                           </button>
                         );
