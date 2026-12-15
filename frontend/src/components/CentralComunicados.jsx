@@ -11,6 +11,26 @@ import { tocarSom } from '../utils/audio';
 
 const ATUALIZACOES_HUB = [
   {
+    id: 'v2.7',
+    versao: 'v2.7',
+    categoria: 'jogos',
+    tag: 'Novo Jogo Solo',
+    data: 'Grand Finale',
+    titulo: '🦆 Revoada Retrô (17º Jogo) & Caçador Animado 16-bit',
+    texto:
+      'Estreia do clássico de tiro ao alvo Revoada Retrô (1 jogador) com 10 níveis progressivos, 5 cenários climáticos dinâmicos, caçador 16-bit animado com mira de 180° responsiva para mouse, trackpad e toque, patos dourados, recorde salvo no navegador e efeitos sonoros exclusivos.',
+  },
+  {
+    id: 'v2.6',
+    versao: 'v2.6',
+    categoria: 'sistema',
+    tag: 'Interface & Acesso Rápido',
+    data: 'Melhoria de Navegação',
+    titulo: '⌨️ Barra Fixa de Código de Sala no Rodapé',
+    texto:
+      'O campo "Já tem um código?" agora permanece fixo na parte inferior da tela inicial enquanto você navega pelo catálogo, permitindo entrar rapidamente na sala de um amigo sem precisar rolar até o final da página.',
+  },
+  {
     id: 'v2.5',
     versao: 'v2.5',
     categoria: 'jogos',

@@ -314,6 +314,64 @@ export function tocarSom(tipo, opcoes = {}) {
       });
       break;
 
+    // Efeitos do jogo de tiro ao pato (Revoada Retrô)
+    case 'tiro':
+      tocarNota({ freq: 900, freqFinal: 90, duracao: 0.14, tipo: 'sawtooth', volume: 0.2, filtroHz: 2400 });
+      tocarNota({ freq: 140, freqFinal: 50, duracao: 0.2, tipo: 'square', volume: 0.1, filtroHz: 500 });
+      break;
+
+    case 'sem-municao':
+      tocarNota({ freq: 300, freqFinal: 260, duracao: 0.05, tipo: 'square', volume: 0.09, filtroHz: 1200 });
+      break;
+
+    case 'quack':
+      tocarNota({ freq: 420, freqFinal: 300, duracao: 0.09, tipo: 'sawtooth', volume: 0.1, filtroHz: 1400 });
+      tocarNota({ freq: 380, freqFinal: 260, duracao: 0.1, atraso: 0.11, tipo: 'sawtooth', volume: 0.1, filtroHz: 1300 });
+      break;
+
+    case 'pato-atingido':
+      tocarNota({ freq: 700, freqFinal: 200, duracao: 0.18, tipo: 'square', volume: 0.13, filtroHz: 1800 });
+      break;
+
+    case 'queda-pato':
+      tocarNota({ freq: 1200, freqFinal: 260, duracao: 0.55, tipo: 'sine', volume: 0.12 });
+      break;
+
+    case 'impacto-chao':
+      tocarNota({ freq: 120, freqFinal: 55, duracao: 0.12, tipo: 'triangle', volume: 0.2, filtroHz: 500 });
+      break;
+
+    case 'cao-ri':
+      [0, 1, 2, 3, 4, 5].forEach((i) => {
+        tocarNota({
+          freq: i % 2 ? 430 : 520,
+          freqFinal: i % 2 ? 400 : 480,
+          duracao: 0.08,
+          atraso: i * 0.1,
+          tipo: 'square',
+          volume: 0.09,
+          filtroHz: 1500,
+        });
+      });
+      break;
+
+    case 'cao-pula':
+      tocarNota({ freq: 300, freqFinal: 620, duracao: 0.12, tipo: 'square', volume: 0.1, filtroHz: 1600 });
+      tocarNota({ freq: 340, freqFinal: 560, duracao: 0.1, atraso: 0.16, tipo: 'square', volume: 0.1, filtroHz: 1600 });
+      break;
+
+    case 'dourado':
+      [1046.5, 1318.5, 1568, 2093].forEach((f, i) => {
+        tocarNota({ freq: f, duracao: 0.14, atraso: i * 0.07, tipo: 'triangle', volume: 0.12 });
+      });
+      break;
+
+    case 'perfeito':
+      [659.25, 783.99, 987.77, 1318.5].forEach((f, i) => {
+        tocarNota({ freq: f, duracao: i === 3 ? 0.3 : 0.1, atraso: i * 0.09, tipo: 'triangle', volume: 0.14 });
+      });
+      break;
+
     default:
       tocarNota({ freq: 520, duracao: 0.08, tipo: 'sine', volume: 0.1 });
       break;

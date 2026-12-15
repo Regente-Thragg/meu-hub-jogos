@@ -14,6 +14,7 @@ import BatalhaNavalGame from './batalha-naval/BatalhaNavalGame';
 import PPTGame from './pedra-papel-tesoura/PPTGame';
 import QuebraCabecaGame from './quebra-cabeca/QuebraCabecaGame';
 import HillsideGame from './hillside-drive/HillsideGame';
+import HuntGame from './duck-hunt/HuntGame';
 import {
   IconeOrigami,
   IconeStop,
@@ -31,6 +32,7 @@ import {
   IconePPT,
   IconeQuebraCabeca,
   IconeHillside,
+  IconeRevoada,
 } from '../components/icones/IconesJogos';
 
 // =====================================================================
@@ -267,6 +269,21 @@ export const JOGOS = [
       borda: 'hover:border-amber-500/60',
       botao: 'bg-amber-500 hover:bg-amber-400 text-slate-900',
       chip: 'text-amber-300',
+    },
+  },
+  {
+    id: 'duck-hunt',
+    nome: 'Revoada Retrô',
+    descricao: 'Mire, atire e derrube os patos em 5 cenários e 10 níveis, com cão caçador, patos dourados e recorde.',
+    jogadores: '1 jogador',
+    solo: true,
+    Icone: IconeRevoada,
+    Componente: HuntGame,
+    tema: {
+      faixa: 'from-lime-500/25 to-sky-500/5',
+      borda: 'hover:border-lime-500/60',
+      botao: 'bg-lime-600 hover:bg-lime-500 text-white',
+      chip: 'text-lime-300',
     },
   },
 ];

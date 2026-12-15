@@ -33,6 +33,7 @@ const LIMITES = {
   'batalha-naval': 2,
   'pedra-papel-tesoura': 3,
   'quebra-cabeca': 1,
+  'duck-hunt': 1, // Revoada Retrô (solo: o App não gera sala nem código)
   hillside: 4,
 };
 

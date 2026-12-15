@@ -697,3 +697,26 @@ export function IconeHillside({ size = 64, className = '' }) {
     </svg>
   );
 }
+
+export function IconeRevoada({ size = 64, className = '' }) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 64 64" className={className} aria-hidden="true">
+      {/* Céu e grama em pixel art */}
+      <rect x="6" y="6" width="52" height="52" rx="6" fill="#4aa8ff" stroke="#bae6fd" strokeWidth="2" />
+      <rect x="6" y="38" width="52" height="20" fill="#4caf3c" />
+      <rect x="6" y="46" width="52" height="12" rx="0" fill="#2f7d32" />
+      <rect x="40" y="14" width="10" height="10" fill="#fff3a0" />
+      {/* Pato em voo */}
+      <rect x="16" y="26" width="4" height="4" fill="#2b2b2b" />
+      <rect x="18" y="24" width="14" height="9" fill="#2b2b2b" />
+      <rect x="20" y="31" width="9" height="2" fill="#e8d8b0" />
+      <rect x="30" y="20" width="8" height="8" fill="#1f7a3a" />
+      <rect x="37" y="23" width="6" height="3" fill="#f0a020" />
+      <rect x="34" y="22" width="2" height="2" fill="#ffffff" />
+      <rect x="21" y="16" width="9" height="8" fill="#9a9a9a" />
+      {/* Mira */}
+      <circle cx="34" cy="28" r="11" fill="none" stroke="#ef4444" strokeWidth="2" />
+      <path d="M34 13 V20 M34 36 V43 M19 28 H26 M42 28 H49" stroke="#ef4444" strokeWidth="2" />
+    </svg>
+  );
+}

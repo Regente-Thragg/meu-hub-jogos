@@ -75,8 +75,8 @@ export default function MenuJogos({
         </div>
       </header>
 
-      <main className="max-w-5xl mx-auto px-4 py-10">
-        {/* Menu de jogos */}
+      {/* Conteúdo rolável com espaço extra no rodapé para não cobrir os últimos cards */}
+      <main className="max-w-5xl mx-auto px-4 pt-10 pb-36 sm:pb-28">
         <section>
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 mb-6">
             <div>
@@ -180,38 +180,46 @@ export default function MenuJogos({
             </div>
           )}
         </section>
+      </main>
 
-        {/* Entrar em uma sala */}
-        <section className="mt-10 bg-slate-800 border border-slate-700 rounded-2xl p-6 flex flex-col md:flex-row md:items-center gap-4">
-          <div className="flex items-center gap-3 md:flex-1">
-            <div className="w-11 h-11 rounded-xl bg-indigo-600/20 text-indigo-300 flex items-center justify-center shrink-0">
-              <LogIn size={22} />
+      {/* Barra fixa na parte inferior para entrar em uma sala */}
+      <section
+        aria-label="Entrar em uma sala"
+        className="fixed bottom-0 inset-x-0 z-30 border-t border-slate-800 bg-slate-900/95 backdrop-blur-md shadow-[0_-10px_30px_rgba(0,0,0,0.45)]"
+      >
+        <div className="max-w-5xl mx-auto px-4 py-3 sm:py-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 sm:gap-4">
+          <div className="flex items-center gap-3 min-w-0">
+            <div className="w-9 h-9 sm:w-10 sm:h-10 rounded-xl bg-indigo-600/20 border border-indigo-500/30 text-indigo-300 flex items-center justify-center shrink-0">
+              <LogIn size={20} />
             </div>
-            <div>
-              <h2 className="font-bold">Já tem um código?</h2>
-              <p className="text-sm text-slate-400">Digite o código da sala para entrar na partida de um amigo.</p>
+            <div className="min-w-0">
+              <h2 className="font-bold text-sm sm:text-base leading-tight">Já tem um código?</h2>
+              <p className="text-xs sm:text-sm text-slate-400 truncate">
+                Digite o código da sala para entrar na partida de um amigo.
+              </p>
             </div>
           </div>
 
-          <form onSubmit={aoEntrarSala} className="flex gap-2 md:w-96">
+          <form onSubmit={aoEntrarSala} className="flex gap-2 w-full sm:w-80 md:w-96 shrink-0">
             <input
               type="text"
               placeholder="Código da Sala"
               value={inputSala}
               onChange={(e) => setInputSala(e.target.value)}
-              className="flex-1 min-w-0 bg-slate-900 border border-slate-700 rounded-xl px-4 py-2 text-white uppercase focus:outline-none focus:border-indigo-500 font-mono"
+              aria-label="Código da Sala"
+              className="flex-1 min-w-0 bg-slate-950/90 border border-slate-700 rounded-xl px-4 py-2 text-sm text-white uppercase placeholder-slate-500 focus:outline-none focus:border-indigo-500 font-mono tracking-wider"
               maxLength={4}
             />
             <button
               type="submit"
               disabled={!conectado}
-              className="bg-indigo-600 hover:bg-indigo-500 transition px-6 py-2 rounded-xl font-semibold cursor-pointer shadow disabled:opacity-50 disabled:cursor-not-allowed"
+              className="bg-indigo-600 hover:bg-indigo-500 transition px-6 py-2 rounded-xl text-sm font-semibold cursor-pointer shadow disabled:opacity-50 disabled:cursor-not-allowed shrink-0"
             >
               Entrar
             </button>
           </form>
-        </section>
-      </main>
+        </div>
+      </section>
     </div>
   );
 }
