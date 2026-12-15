@@ -1,14 +1,14 @@
-import React, { useEffect, useRef, useState } from 'react';
-import { ArrowLeft, Volume2, VolumeX } from 'lucide-react';
+import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { ArrowLeft, Maximize2, Minimize2, Smartphone, Tablet, Laptop, Monitor, Tv, Volume2, VolumeX } from 'lucide-react';
 import { tocarSom, alternarMudo, estaMudo } from '../../utils/audio';
 
 // =====================================================================
 // REVOADA RETRÔ — jogo solo inspirado nos clássicos de tiro ao pato.
-// Canvas 256x224 pixelado em 4x (1024x896 interno), passo fixo de 60 FPS.
+// Canvas 256x224 com escala autoadaptativa (3x a 6x) e passo fixo 60 FPS.
 // =====================================================================
 const W = 256;
 const H = 224;
-const ESC = 4; // resolução interna 4x: elimina serrilhamento mantendo o estilo 16-bit
+const ESC_BASE = 4; // grade de sub-pixel 16-bit
 const CHAO = 176; // linha da grama
 const RODADAS = 10;
 const CHAVE_RECORDE = 'revoada-retro:recorde';
@@ -28,6 +28,96 @@ const PATOS = {
   dourado: { corpo: '#e0b020', cab: '#fff070', asa: '#fff4a0' },
 };
 
+// ---------------------------------------------------------------------
+// DETECÇÃO INTELIGENTE DE DISPOSITIVO E VIEWPORT
+// ---------------------------------------------------------------------
+function detectarDispositivo() {
+  if (typeof window === 'undefined') {
+    return {
+      tipo: 'desktop',
+      rotulo: 'Desktop',
+      toque: false,
+      retrato: false,
+      escInterna: 4,
+      margemAlvo: 2.5,
+      dica: 'Clique para atirar · 3 tiros por rodada · P pausar · F tela cheia',
+    };
+  }
+
+  const w = window.innerWidth;
+  const h = window.innerHeight;
+  const menorLado = Math.min(w, h);
+  const maiorLado = Math.max(w, h);
+  const retrato = h > w;
+  const ua = navigator.userAgent || '';
+
+  const toque =
+    (window.matchMedia && window.matchMedia('(pointer: coarse)').matches) ||
+    'ontouchstart' in window ||
+    (navigator.maxTouchPoints || 0) > 0;
+
+  const ehTvUa = /SmartTV|SMART-TV|Tizen|Web0S|WebOS|Android TV|BRAVIA|AppleTV|CrKey|AFT|HbbTV|NetCast|Viera|Xbox|PlayStation/i.test(ua);
+  const ehTvTela = !toque && (maiorLado >= 2560 || (maiorLado >= 1920 && window.devicePixelRatio <= 1.25 && menorLado >= 1050 && ehTvUa));
+
+  if (ehTvUa || ehTvTela) {
+    return {
+      tipo: 'tv',
+      rotulo: 'Smart TV',
+      toque: false,
+      retrato: false,
+      escInterna: 6, // 1536x1344 para telas grandes 1080p/4K
+      margemAlvo: 4,
+      dica: 'Setas / Controle: mirar · OK / Enter: atirar · F: tela cheia',
+    };
+  }
+
+  if (toque && menorLado < 600) {
+    return {
+      tipo: 'smartphone',
+      rotulo: 'Smartphone',
+      toque: true,
+      retrato,
+      escInterna: 3, // 768x672: leve na GPU mobile e nítido na tela do celular
+      margemAlvo: 5.5, // compensa a largura do dedo no toque
+      dica: 'Toque para atirar · Arraste o dedo para mirar',
+    };
+  }
+
+  if (toque && menorLado >= 600) {
+    return {
+      tipo: 'tablet',
+      rotulo: 'Tablet',
+      toque: true,
+      retrato,
+      escInterna: 4,
+      margemAlvo: 4.5,
+      dica: 'Toque para atirar · Arraste para mirar · 3 tiros por rodada',
+    };
+  }
+
+  if (maiorLado < 1680) {
+    return {
+      tipo: 'laptop',
+      rotulo: 'Laptop',
+      toque: false,
+      retrato,
+      escInterna: 4,
+      margemAlvo: 2.5,
+      dica: 'Clique para atirar · 3 tiros por rodada · P pausar · F tela cheia',
+    };
+  }
+
+  return {
+    tipo: 'desktop',
+    rotulo: 'Desktop',
+    toque: false,
+    retrato,
+    escInterna: 5, // 1280x1120 para monitores Full HD / QHD / 4K
+    margemAlvo: 2.5,
+    dica: 'Clique para atirar · 3 tiros por rodada · P pausar · F tela cheia',
+  };
+}
+
 const hex2rgb = (h) => [1, 3, 5].map((i) => parseInt(h.slice(i, i + 2), 16));
 const mistura = (a, b, t) => {
   const A = hex2rgb(a);
@@ -40,7 +130,7 @@ const rnd = (s) => {
 };
 const R = (c, x, y, w, h, cor) => {
   c.fillStyle = cor;
-  c.fillRect(Math.round(x * ESC) / ESC, Math.round(y * ESC) / ESC, w, h);
+  c.fillRect(Math.round(x * ESC_BASE) / ESC_BASE, Math.round(y * ESC_BASE) / ESC_BASE, w, h);
 };
 const RO = (c, x, y, w, h, cor) => {
   R(c, x - 0.5, y - 0.5, w + 1, h + 1, '#101010');
@@ -60,17 +150,17 @@ const T = (c, s, x, y, size, cor, al = 'left') => {
 const pad = (n, d = 6) => String(Math.max(0, Math.floor(n))).padStart(d, '0');
 
 // ---------------------------------------------------------------------
-// CENÁRIOS (pré-renderizados uma vez)
+// CENÁRIOS (pré-renderizados conforme a escala do dispositivo)
 // ---------------------------------------------------------------------
 const cacheFundo = {};
 const cacheGrama = {};
 
-function montarFundo(i) {
+function montarFundo(i, esc) {
   const cv = document.createElement('canvas');
-  cv.width = W * ESC;
-  cv.height = H * ESC;
+  cv.width = W * esc;
+  cv.height = H * esc;
   const c = cv.getContext('2d');
-  c.scale(ESC, ESC);
+  c.scale(esc, esc);
   const S = CENARIOS[i];
   for (let y = 0; y < CHAO; y += 1) R(c, 0, y, W, 1, mistura(S.ceu[0], S.ceu[1], y / CHAO));
 
@@ -135,12 +225,12 @@ function montarFundo(i) {
   return cv;
 }
 
-function montarGrama(i) {
+function montarGrama(i, esc) {
   const cv = document.createElement('canvas');
-  cv.width = W * ESC;
-  cv.height = H * ESC;
+  cv.width = W * esc;
+  cv.height = H * esc;
   const c = cv.getContext('2d');
-  c.scale(ESC, ESC);
+  c.scale(esc, esc);
   const S = CENARIOS[i];
   const g1 = mistura(S.chao, '#000000', 0.38);
   const g2 = mistura(S.chao, '#ffffff', 0.08);
@@ -153,8 +243,8 @@ function montarGrama(i) {
   return cv;
 }
 
-const fundo = (i) => (cacheFundo[i] ||= montarFundo(i));
-const grama = (i) => (cacheGrama[i] ||= montarGrama(i));
+const fundo = (i, esc) => (cacheFundo[`${i}_${esc}`] ||= montarFundo(i, esc));
+const grama = (i, esc) => (cacheGrama[`${i}_${esc}`] ||= montarGrama(i, esc));
 
 // ---------------------------------------------------------------------
 // SPRITES (pixel art 16-bit com sub-pixels)
@@ -278,7 +368,7 @@ const dentro = (b, x, y) => x >= b.x && x <= b.x + b.w && y >= b.y && y <= b.y +
 function angAlvo(mx, my) {
   const dx = mx - PIVO.x;
   const dy = my - PIVO.y;
-  if (dy > -2) return dx >= 0 ? -0.08 : -Math.PI + 0.08; // não mira para baixo do horizonte
+  if (dy > -2) return dx >= 0 ? -0.08 : -Math.PI + 0.08;
   return Math.atan2(dy, dx);
 }
 
@@ -288,13 +378,11 @@ function desenharCacador(c, G) {
   const t = G.t;
   const viradoEsq = Math.cos(a) < 0;
 
-  // Animações sutis para o personagem estar sempre vivo
-  const resp = Math.sin(t * 0.085) * 0.55; // respiração no tronco
-  const vento = Math.sin(t * 0.17) * 0.9; // ponta do lenço ao vento
-  const recTronco = -rec * 0.22; // impacto do tiro absorvido no corpo
+  const resp = Math.sin(t * 0.085) * 0.55;
+  const vento = Math.sin(t * 0.17) * 0.9;
+  const recTronco = -rec * 0.22;
   const piscando = t % 175 < 4;
 
-  // Expressão contextual
   const comemorando =
     (G.fase === 'resultado' && G.cao.estado === 'carregando') ||
     G.fase === 'nivelOk' ||
@@ -303,13 +391,11 @@ function desenharCacador(c, G) {
     (G.fase === 'resultado' && G.cao.estado === 'rindo') ||
     G.fase === 'gameover';
 
-  // Ângulo relativo da cabeça para acompanhar a altura da mira
   const angLocal = viradoEsq
     ? Math.atan2(Math.sin(a), -Math.cos(a))
     : Math.atan2(Math.sin(a), Math.cos(a));
   const tiltCabeca = Math.max(-0.24, Math.min(0.14, angLocal * 0.26)) - rec * 0.018;
 
-  // Paleta detalhada
   const pele = '#f2be8c';
   const peleLuz = '#ffd8b0';
   const peleSombra = '#c98c58';
@@ -332,118 +418,100 @@ function desenharCacador(c, G) {
   c.save();
   c.translate(PIVO.x, 196);
 
-  // Sombra projetada no chão
   R(c, -9.5, -1, 19, 2.2, 'rgba(0, 0, 0, 0.34)');
   R(c, -7, -0.5, 14, 1.5, 'rgba(0, 0, 0, 0.22)');
 
-  // --- CORPO (vira automaticamente para o lado da mira) ---
   c.save();
   if (viradoEsq) c.scale(-1, 1);
 
-  // Botas e pernas em base firme
   partes(c, [
-    [-6.5, -3.5, 5.5, 3.5, bota], // bota traseira
-    [1, -3.5, 6, 3.5, bota], // bota dianteira (bico voltado para frente)
-    [-5.5, -13.5, 4.2, 10, calca], // perna traseira
-    [1.2, -13.5, 4.3, 10, calca], // perna dianteira
+    [-6.5, -3.5, 5.5, 3.5, bota],
+    [1, -3.5, 6, 3.5, bota],
+    [-5.5, -13.5, 4.2, 10, calca],
+    [1.2, -13.5, 4.3, 10, calca],
   ], 0.35);
 
-  // Detalhes das botas (solado, brilho e cano)
   R(c, -6.5, -1, 5.5, 1, botaEscura);
   R(c, 1, -1, 6, 1, botaEscura);
   R(c, -5.5, -3.5, 4, 1, botaClara);
   R(c, 2, -3.5, 4.5, 1, botaClara);
 
-  // Textura jeans e joelhos nas pernas
   R(c, -5.5, -13.5, 1.2, 10, calcaEscura);
   R(c, 1.2, -13.5, 1.2, 10, calcaEscura);
   R(c, 4.2, -11, 1.2, 5, calcaClara);
   R(c, -2.5, -9, 1.5, 2, calcaClara);
   R(c, 3.5, -9, 1.8, 2, calcaClara);
 
-  // Tronco com respiração e leve recuo no tiro
   c.save();
   c.translate(recTronco, resp);
 
-  // Base do tronco (camisa flanelada + colete de caça)
   partes(c, [
     [-6.8, -26.5, 13.6, 13.5, camisa],
-    [-6.5, -26.5, 5.5, 13, colete], // lado esquerdo do colete
-    [2.2, -26.5, 4.5, 13, colete], // lado direito do colete
+    [-6.5, -26.5, 5.5, 13, colete],
+    [2.2, -26.5, 4.5, 13, colete],
   ], 0.35);
 
-  // Padrão xadrez na faixa central da camisa
   R(c, -1, -26, 3.2, 12.5, camisaClara);
   R(c, -1, -24.5, 3.2, 1.5, camisaEscura);
   R(c, -1, -21, 3.2, 1.5, camisaEscura);
   R(c, -1, -17.5, 3.2, 1.5, camisaEscura);
   R(c, 0.2, -26, 1, 12.5, camisaEscura);
 
-  // Sombreamento, costura acolchoada e cartuchos no colete
   R(c, -6.5, -26.5, 1.5, 13, coleteEscuro);
   R(c, 5.2, -26.5, 1.5, 13, coleteEscuro);
   R(c, -5, -26, 3.5, 1.2, coleteClaro);
   R(c, 2.5, -26, 3.5, 1.2, coleteClaro);
   R(c, -5.5, -22, 4, 0.8, coleteEscuro);
   R(c, -5.5, -18.5, 4, 0.8, coleteEscuro);
-  // 2 cartuchos dourados no bolso do peito
   R(c, 3.1, -22.5, 1, 2.6, '#d93829');
   R(c, 3.1, -23.3, 1, 0.9, '#ffd24c');
   R(c, 4.5, -22.5, 1, 2.6, '#d93829');
   R(c, 4.5, -23.3, 1, 0.9, '#ffd24c');
 
-  // Cinto de couro e fivela dourada
   R(c, -6.8, -14.8, 13.6, 2.1, '#2b180c');
   R(c, -0.5, -15, 3.2, 2.5, '#f2c138');
   R(c, 0.3, -14.3, 1.6, 1.1, '#8c5e12');
 
-  // Lenço vermelho no pescoço com ponta ao vento
   partes(c, [
     [-8.8, -26.2 + vento * 0.4, 3, 2.2, '#d62828'],
     [-5.2, -27.5, 10.4, 2.2, '#e63946'],
   ], 0.3);
   R(c, -4.5, -27.3, 8, 0.8, '#ff758f');
 
-  // Cabeça inclinada acompanhando a mira
   c.save();
   c.translate(0, -27.5);
   c.rotate(tiltCabeca);
 
   partes(c, [
-    [-4.3, -8.2, 8.8, 8.2, pele], // rosto
-    [-5.2, -5.2, 1.4, 2.6, peleSombra], // orelha
-    [-5.6, -11.4, 11.4, 3.8, bone], // copa do boné
-    [2.5, -9.2, 5.5, 1.8, boneEscuro], // aba do boné
+    [-4.3, -8.2, 8.8, 8.2, pele],
+    [-5.2, -5.2, 1.4, 2.6, peleSombra],
+    [-5.6, -11.4, 11.4, 3.8, bone],
+    [2.5, -9.2, 5.5, 1.8, boneEscuro],
   ], 0.35);
 
-  // Luz, sombra e barba/costeleta no rosto
   R(c, -4.3, -8.2, 1.6, 8.2, peleSombra);
   R(c, 2.8, -7.8, 1.4, 6.5, peleLuz);
-  R(c, -4.3, -3.2, 1.4, 3.2, '#5c3317'); // costeleta
-  R(c, 4.2, -4.6, 1.1, 1.6, pele); // nariz
+  R(c, -4.3, -3.2, 1.4, 3.2, '#5c3317');
+  R(c, 4.2, -4.6, 1.1, 1.6, pele);
 
-  // Detalhes do boné (aba com brilho, botão superior e costura)
   R(c, -5.2, -11.4, 10.6, 1.1, boneClaro);
   R(c, -1, -12.3, 2.2, 1, boneClaro);
   R(c, 2.8, -9.2, 4.8, 0.7, '#c85a12');
-  R(c, -4.8, -8.8, 2.5, 2.8, boneEscuro); // protetor de orelha dobrado
+  R(c, -4.8, -8.8, 2.5, 2.8, boneEscuro);
 
-  // Olhos expressivos que acompanham a mira + piscada
   const olharY = Math.max(-0.6, Math.min(0.4, angLocal * 0.6));
   if (piscando) {
     R(c, 0.4, -5.6, 2.3, 0.8, '#2b180c');
   } else if (comemorando) {
-    // Olho alegre em arco
     R(c, 0.5, -6.2, 2.2, 0.8, '#101010');
     R(c, 0.2, -5.5, 0.8, 0.7, '#101010');
     R(c, 2.3, -5.5, 0.8, 0.7, '#101010');
   } else {
     R(c, 0.4, -6.3, 2.4, 2.2, '#ffffff');
     R(c, 1.5, -6 + olharY, 1.3, 1.6, '#101010');
-    R(c, 1.7, -5.9 + olharY, 0.5, 0.5, '#ffffff'); // brilho na pupila
+    R(c, 1.7, -5.9 + olharY, 0.5, 0.5, '#ffffff');
   }
 
-  // Sobrancelha
   R(
     c,
     0.2,
@@ -453,52 +521,45 @@ function desenharCacador(c, G) {
     '#4a2610'
   );
 
-  // Boca (sorriso na vitória, séria/focada na caça, emburrada quando o cão ri)
   if (comemorando) {
     R(c, 0.8, -2.5, 2.6, 1.3, '#8c1d18');
     R(c, 1, -2.4, 2.2, 0.5, '#ffffff');
   } else if (contrariado) {
     R(c, 0.8, -2.1, 2.4, 0.8, '#7a3b24');
-    // Gota de suor estilo cartoon quando o cão tira sarro
     R(c, -3.5, -7.2 + (t % 16) * 0.12, 1.2, 2, '#7dd3fc');
   } else {
     R(c, 1, -2.2, 2.1, 0.75, '#8c4a2b');
   }
 
-  c.restore(); // fim da cabeça
-  c.restore(); // fim do tronco
-  c.restore(); // fim do espelhamento horizontal do corpo
+  c.restore();
+  c.restore();
+  c.restore();
 
-  // --- BRAÇOS E ESPINGARDA (gira suavemente 180° acompanhando o cursor/toque) ---
   c.save();
   c.translate(0, -23 + resp);
   c.rotate(a);
   if (viradoEsq) c.scale(1, -1);
   c.translate(-rec * 0.65, 0);
 
-  // Braço traseiro (ombro até o gatilho)
   partes(c, [
     [-4.5, -2.4, 6.5, 4.2, camisaEscura],
     [-1.5, -1.8, 4.5, 3.2, peleSombra],
   ], 0.3);
 
-  // Espingarda detalhada (coronha de nogueira, receptor gravado, telha e cano duplo)
   partes(c, [
-    [-7.5, -2.3, 8.5, 4.6, '#6e3b18'], // coronha de madeira
-    [-0.5, -1.7, 7.5, 3.2, '#475569'], // receptor metálico
-    [6.5, -1.6, 21, 2.7, '#1e293b'], // cano principal
-    [8.5, 0.5, 7.5, 2.1, '#7c431c'], // telha/pump de madeira
+    [-7.5, -2.3, 8.5, 4.6, '#6e3b18'],
+    [-0.5, -1.7, 7.5, 3.2, '#475569'],
+    [6.5, -1.6, 21, 2.7, '#1e293b'],
+    [8.5, 0.5, 7.5, 2.1, '#7c431c'],
   ], 0.3);
 
-  // Textura da madeira, brilho metálico do cano e massa de mira dourada
-  R(c, -7.5, -2.3, 1.3, 4.6, '#1f1209'); // soleira de borracha na coronha
-  R(c, -6, -1.8, 5, 1.1, '#9c5a2b'); // veio claro na madeira
-  R(c, 0.5, -1.1, 4.8, 1.5, '#94a3b8'); // placa gravada no receptor
-  R(c, 2, 1.3, 2.4, 1.1, '#cbd5e1'); // guarda-mato
-  R(c, 6.5, -1.6, 21, 0.85, '#64748b'); // reflexo superior do cano
-  R(c, 26.2, -2.3, 1.2, 0.8, '#facc15'); // massa de mira dourada na ponta
+  R(c, -7.5, -2.3, 1.3, 4.6, '#1f1209');
+  R(c, -6, -1.8, 5, 1.1, '#9c5a2b');
+  R(c, 0.5, -1.1, 4.8, 1.5, '#94a3b8');
+  R(c, 2, 1.3, 2.4, 1.1, '#cbd5e1');
+  R(c, 6.5, -1.6, 21, 0.85, '#64748b');
+  R(c, 26.2, -2.3, 1.2, 0.8, '#facc15');
 
-  // Mão traseira no gatilho e mão dianteira segurando a telha
   partes(c, [
     [1.2, -1.4, 2.8, 3, pele],
     [10.2, -0.4, 3.6, 3.4, pele],
@@ -506,7 +567,6 @@ function desenharCacador(c, G) {
   R(c, 10.6, -0.2, 2.8, 0.9, peleLuz);
   R(c, 11, 2.1, 2.2, 0.7, peleSombra);
 
-  // Clarão e fumaça do disparo
   if (rec > 4) {
     R(c, 27.8, -4.2, 6, 8.4, '#fde047');
     R(c, 29, -2.2, 8.5, 4.4, '#ffffff');
@@ -517,7 +577,6 @@ function desenharCacador(c, G) {
   c.restore();
   c.restore();
 
-  // Tufos de grama da frente cobrindo levemente a sola das botas (integra no cenário)
   const corGrama = escura(CENARIOS[G.cenario].chao, 0.32);
   R(c, PIVO.x - 8, 194.5, 2, 2.5, corGrama);
   R(c, PIVO.x - 1, 195, 2.5, 2, corGrama);
@@ -555,7 +614,9 @@ const novoJogo = () => ({
   fase: 'menu', timer: 0, t: 0, nivel: 1, nivelInicial: 1, rodada: 0, pontos: 0, combo: 0,
   acertos: 0, meta: 0, patosTotal: 0, historico: [], patos: [], tiros: 3, espera: 0,
   particulas: [], textos: [], shake: 0, flash: 0, tiroFx: null, cenario: 0, recorde: lerRecorde(),
-  pausado: false, bonusNivel: 0, mira: { x: 128, y: 80 }, angArma: -1.2, recuo: 0, cao: { x: -30, y: CHAO + 4, estado: 'oculto', carga: [] },
+  pausado: false, bonusNivel: 0, mira: { x: 128, y: 80 }, angArma: -1.2, recuo: 0,
+  margemAlvo: 3, teclas: {},
+  cao: { x: -30, y: CHAO + 4, estado: 'oculto', carga: [] },
 });
 
 const params = (n) => ({
@@ -657,7 +718,10 @@ function atirar(G, mx, my) {
     oy: PIVO.y + Math.sin(G.angArma) * 28,
   };
   if (G.tiros === 0) G.espera = 26;
-  const alvo = G.patos.find((p) => p.estado === 'voando' && mx >= p.x - 3 && mx <= p.x + 27 && my >= p.y - 3 && my <= p.y + 19);
+  const m = G.margemAlvo;
+  const alvo = G.patos.find(
+    (p) => p.estado === 'voando' && mx >= p.x - m && mx <= p.x + 24 + m && my >= p.y - m && my <= p.y + 16 + m
+  );
   if (alvo) acertar(G, alvo);
   else G.combo = 0;
 }
@@ -714,6 +778,34 @@ function atualizar(G) {
   if (G.flash > 0) G.flash -= 1;
   if (G.tiroFx && --G.tiroFx.t <= 0) G.tiroFx = null;
   if (G.recuo > 0) G.recuo -= 1;
+
+  // Movimento da mira por controle remoto de TV (setas), teclado (WASD) ou gamepad
+  const velMira = 3.2;
+  let dx = 0;
+  let dy = 0;
+  if (G.teclas.ArrowLeft || G.teclas.KeyA) dx -= 1;
+  if (G.teclas.ArrowRight || G.teclas.KeyD) dx += 1;
+  if (G.teclas.ArrowUp || G.teclas.KeyW) dy -= 1;
+  if (G.teclas.ArrowDown || G.teclas.KeyS) dy += 1;
+
+  if (navigator.getGamepads) {
+    const pads = navigator.getGamepads();
+    const gp = pads && pads[0];
+    if (gp) {
+      if (Math.abs(gp.axes[0]) > 0.2) dx += gp.axes[0];
+      if (Math.abs(gp.axes[1]) > 0.2) dy += gp.axes[1];
+      if (gp.buttons[14]?.pressed) dx -= 1;
+      if (gp.buttons[15]?.pressed) dx += 1;
+      if (gp.buttons[12]?.pressed) dy -= 1;
+      if (gp.buttons[13]?.pressed) dy += 1;
+    }
+  }
+
+  if (dx !== 0 || dy !== 0) {
+    G.mira.x = Math.max(4, Math.min(W - 4, G.mira.x + dx * velMira));
+    G.mira.y = Math.max(4, Math.min(CHAO - 2, G.mira.y + dy * velMira));
+  }
+
   let difAng = angAlvo(G.mira.x, G.mira.y) - G.angArma;
   while (difAng > Math.PI) difAng -= Math.PI * 2;
   while (difAng < -Math.PI) difAng += Math.PI * 2;
@@ -818,7 +910,6 @@ function atualizar(G) {
     else if (G.timer <= 20) G.cao.y += 2;
     if (--G.timer <= 0) {
       if (G.rodada >= RODADAS) {
-        // Fim do nível: só agora o cão sai da moita e vai embora
         G.fase = 'saida';
         G.cao = { x: G.moita.x - 6, y: CHAO + 4, estado: 'andando', carga: [] };
       } else {
@@ -860,13 +951,13 @@ function desenharClima(c, G, S) {
   }
 }
 
-function desenhar(c, G) {
+function desenhar(c, G, esc) {
   const S = CENARIOS[G.cenario];
-  c.setTransform(ESC, 0, 0, ESC, 0, 0);
+  c.setTransform(esc, 0, 0, esc, 0, 0);
   c.save();
   c.imageSmoothingEnabled = false;
   if (G.shake > 0) c.translate(Math.round((Math.random() - 0.5) * 4), Math.round((Math.random() - 0.5) * 4));
-  c.drawImage(fundo(G.cenario), 0, 0, W, H);
+  c.drawImage(fundo(G.cenario, esc), 0, 0, W, H);
   desenharClima(c, G, S);
 
   G.patos.forEach((p) => {
@@ -874,7 +965,7 @@ function desenhar(c, G) {
   });
   if (G.cao.estado !== 'oculto') desenharCao(c, G.cao, G.t);
   if (G.moita) desenharMoita(c, G.moita.x, G.t < G.moita.jigAte ? Math.round((Math.random() - 0.5) * 3) : 0, S);
-  c.drawImage(grama(G.cenario), 0, 0, W, H);
+  c.drawImage(grama(G.cenario, esc), 0, 0, W, H);
   desenharCacador(c, G);
 
   G.particulas.forEach((q) => R(c, q.x, q.y, 2, 2, q.cor));
@@ -916,8 +1007,8 @@ function desenhar(c, G) {
     T(c, 'REVOADA', W / 2, 38, 28, '#ffe040', 'center');
     T(c, 'RETRÔ', W / 2, 68, 28, '#ff6a3a', 'center');
     T(c, `RECORDE ${pad(G.recorde)}`, W / 2, 118, 9, '#ffffff', 'center');
-    if (Math.floor(G.t / 30) % 2 === 0) T(c, 'CLIQUE PARA JOGAR', W / 2, 138, 10, '#7dffa0', 'center');
-    T(c, 'Mouse ou toque: atirar   P: pausar', W / 2, 172, 7, '#cccccc', 'center');
+    if (Math.floor(G.t / 30) % 2 === 0) T(c, 'CLIQUE OU TOQUE PARA JOGAR', W / 2, 138, 9, '#7dffa0', 'center');
+    T(c, 'Mouse, toque ou controle · P: pausar', W / 2, 172, 7, '#cccccc', 'center');
   } else if (G.fase === 'aviso') {
     faixa(`NÍVEL ${G.nivel}`, S.nome, `META: ${G.meta} de ${G.patosTotal} patos`);
   } else if (G.fase === 'nivelOk') {
@@ -934,21 +1025,109 @@ function desenhar(c, G) {
   if (G.pausado) {
     R(c, 0, 0, W, H, 'rgba(0,0,0,0.6)');
     T(c, 'PAUSADO', W / 2, 90, 20, '#ffe040', 'center');
-    T(c, 'Pressione P para continuar', W / 2, 120, 8, '#ffffff', 'center');
+    T(c, 'Pressione P ou toque para continuar', W / 2, 120, 8, '#ffffff', 'center');
   }
 }
 
 // ---------------------------------------------------------------------
 // COMPONENTE
 // ---------------------------------------------------------------------
+const ICONES_DISPOSITIVO = {
+  smartphone: Smartphone,
+  tablet: Tablet,
+  laptop: Laptop,
+  desktop: Monitor,
+  tv: Tv,
+};
+
 export default function HuntGame({ voltarHome }) {
+  const containerRef = useRef(null);
+  const palcoRef = useRef(null);
   const canvasRef = useRef(null);
   const jogoRef = useRef(null);
   if (!jogoRef.current) jogoRef.current = novoJogo();
+
   const [faseUi, setFaseUi] = useState('menu');
   const [mudo, setMudo] = useState(() => estaMudo());
   const [nivelInicial, setNivelInicial] = useState(1);
+  const [perfil, setPerfil] = useState(() => detectarDispositivo());
+  const [telaCheiaNativa, setTelaCheiaNativa] = useState(false);
+  const [dimCanvas, setDimCanvas] = useState(() => {
+    const w = typeof window !== 'undefined' ? window.innerWidth - 16 : 768;
+    const h = typeof window !== 'undefined' ? window.innerHeight - 84 : 672;
+    const esc = Math.max(0.5, Math.min(w / W, h / H));
+    return { width: Math.floor(W * esc), height: Math.floor(H * esc) };
+  });
 
+  // Sincroniza tolerância de mira conforme o dispositivo detectado
+  useEffect(() => {
+    jogoRef.current.margemAlvo = perfil.margemAlvo;
+  }, [perfil.margemAlvo]);
+
+  // Solicita / alterna Fullscreen nativo do navegador com suporte multiplataforma
+  const entrarTelaCheia = useCallback(async () => {
+    const el = containerRef.current;
+    if (!el) return;
+    const ativo = document.fullscreenElement || document.webkitFullscreenElement;
+    if (ativo) return;
+    try {
+      if (el.requestFullscreen) await el.requestFullscreen({ navigationUI: 'hide' });
+      else if (el.webkitRequestFullscreen) await el.webkitRequestFullscreen();
+    } catch {
+      /* Fallback: o layout fixed inset-0 h-dvh já preenche 100% da tela */
+    }
+  }, []);
+
+  const alternarTelaCheia = useCallback(async () => {
+    tocarSom('clique');
+    const ativo = document.fullscreenElement || document.webkitFullscreenElement;
+    try {
+      if (ativo) {
+        if (document.exitFullscreen) await document.exitFullscreen();
+        else if (document.webkitExitFullscreen) await document.webkitExitFullscreen();
+      } else {
+        await entrarTelaCheia();
+      }
+    } catch {
+      /* ignora se bloqueado pelo sistema */
+    }
+  }, [entrarTelaCheia]);
+
+  // Recalcula o perfil do dispositivo e o tamanho exato do canvas para preencher 100% do palco
+  useLayoutEffect(() => {
+    const recalcular = () => {
+      setPerfil(detectarDispositivo());
+      setTelaCheiaNativa(Boolean(document.fullscreenElement || document.webkitFullscreenElement));
+      const palco = palcoRef.current;
+      if (!palco) return;
+      const rect = palco.getBoundingClientRect();
+      if (rect.width <= 0 || rect.height <= 0) return;
+      const esc = Math.min(rect.width / W, rect.height / H);
+      setDimCanvas({
+        width: Math.max(160, Math.floor(W * esc)),
+        height: Math.max(140, Math.floor(H * esc)),
+      });
+    };
+
+    recalcular();
+    const obs = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(recalcular) : null;
+    if (obs && palcoRef.current) obs.observe(palcoRef.current);
+
+    window.addEventListener('resize', recalcular);
+    window.addEventListener('orientationchange', recalcular);
+    document.addEventListener('fullscreenchange', recalcular);
+    document.addEventListener('webkitfullscreenchange', recalcular);
+
+    return () => {
+      obs?.disconnect();
+      window.removeEventListener('resize', recalcular);
+      window.removeEventListener('orientationchange', recalcular);
+      document.removeEventListener('fullscreenchange', recalcular);
+      document.removeEventListener('webkitfullscreenchange', recalcular);
+    };
+  }, []);
+
+  // Loop principal em 60 FPS fixos
   useEffect(() => {
     const G = jogoRef.current;
     const cv = canvasRef.current;
@@ -967,7 +1146,7 @@ export default function HuntGame({ voltarHome }) {
         atualizar(G);
         acc -= PASSO;
       }
-      desenhar(ctx, G);
+      desenhar(ctx, G, perfil.escInterna);
       if (G.fase !== faseVista) {
         faseVista = G.fase;
         setFaseUi(G.fase);
@@ -977,28 +1156,70 @@ export default function HuntGame({ voltarHome }) {
     raf = requestAnimationFrame(loop);
 
     const aoTeclar = (e) => {
-      if (e.key === 'p' || e.key === 'P' || e.key === 'Escape') {
+      G.teclas[e.code] = true;
+
+      if (['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Space'].includes(e.code)) {
+        e.preventDefault();
+      }
+
+      if (e.key === 'p' || e.key === 'P') {
         if (!['menu', 'gameover', 'vitoria'].includes(G.fase)) G.pausado = !G.pausado;
+      } else if (e.key === 'f' || e.key === 'F') {
+        alternarTelaCheia();
+      } else if (e.key === 'm' || e.key === 'M') {
+        setMudo(alternarMudo());
+      } else if (e.code === 'Enter' || e.code === 'Space') {
+        // Suporte a botão OK de controle remoto de TV / teclado
+        if (G.pausado) {
+          G.pausado = false;
+        } else if (G.fase === 'menu') {
+          tocarSom('clique');
+          G.pontos = 0;
+          iniciarNivel(G, G.nivelInicial);
+          entrarTelaCheia();
+        } else if (G.fase === 'gameover' || G.fase === 'vitoria') {
+          tocarSom('clique');
+          if (dentro(BTN_LOBBY, G.mira.x, G.mira.y)) {
+            G.fase = 'menu';
+            G.patos = [];
+            G.cenario = 0;
+            G.moita = null;
+            G.cao.estado = 'oculto';
+          } else {
+            G.pontos = 0;
+            G.patos = [];
+            iniciarNivel(G, G.nivelInicial);
+          }
+        } else {
+          atirar(G, G.mira.x, G.mira.y);
+        }
       }
     };
+
+    const aoSoltarTecla = (e) => {
+      G.teclas[e.code] = false;
+    };
+
     const aoOcultar = () => {
       if (document.hidden && !['menu', 'gameover', 'vitoria'].includes(G.fase)) G.pausado = true;
     };
+
     window.addEventListener('keydown', aoTeclar);
+    window.addEventListener('keyup', aoSoltarTecla);
     document.addEventListener('visibilitychange', aoOcultar);
     return () => {
       cancelAnimationFrame(raf);
       window.removeEventListener('keydown', aoTeclar);
+      window.removeEventListener('keyup', aoSoltarTecla);
       document.removeEventListener('visibilitychange', aoOcultar);
     };
-  }, []);
+  }, [perfil.escInterna, alternarTelaCheia, entrarTelaCheia]);
 
   const posicao = (e) => {
     const r = canvasRef.current.getBoundingClientRect();
     return { x: ((e.clientX - r.left) * W) / r.width, y: ((e.clientY - r.top) * H) / r.height };
   };
 
-  // A arma acompanha mouse, trackpad e dedo (toque arrastando)
   const aoMover = (e) => {
     jogoRef.current.mira = posicao(e);
   };
@@ -1015,6 +1236,7 @@ export default function HuntGame({ voltarHome }) {
       tocarSom('clique');
       G.pontos = 0;
       iniciarNivel(G, G.nivelInicial);
+      if (perfil.toque || perfil.tipo === 'tv') entrarTelaCheia();
     } else if (G.fase === 'gameover' || G.fase === 'vitoria') {
       if (dentro(BTN_NOVO, mx, my)) {
         tocarSom('clique');
@@ -1040,27 +1262,69 @@ export default function HuntGame({ voltarHome }) {
     jogoRef.current.nivelInicial = n;
   };
 
+  const sairParaHome = async () => {
+    const ativo = document.fullscreenElement || document.webkitFullscreenElement;
+    if (ativo) {
+      try {
+        if (document.exitFullscreen) await document.exitFullscreen();
+        else if (document.webkitExitFullscreen) await document.webkitExitFullscreen();
+      } catch {
+        /* ignora */
+      }
+    }
+    voltarHome();
+  };
+
+  const IconeDisp = ICONES_DISPOSITIVO[perfil.tipo] || Monitor;
+  const ehTv = perfil.tipo === 'tv';
+
   return (
-    <div className="min-h-screen bg-slate-900 text-white flex flex-col items-center p-3 sm:p-4 select-none">
-      <div className="w-full max-w-3xl flex items-center justify-between gap-2 mb-3">
-        <button
-          type="button"
-          onClick={voltarHome}
-          className="flex items-center gap-1.5 bg-slate-800 hover:bg-slate-700 border border-slate-700 rounded-full px-3 py-1.5 text-xs text-slate-200 transition cursor-pointer"
-        >
-          <ArrowLeft size={15} /> Voltar
-        </button>
+    <div
+      ref={containerRef}
+      className={`fixed inset-0 w-screen h-dvh bg-slate-950 text-white flex flex-col overflow-hidden select-none overscroll-none ${
+        ehTv ? 'p-4 sm:p-6' : ''
+      }`}
+      style={{
+        paddingTop: ehTv ? undefined : 'env(safe-area-inset-top)',
+        paddingBottom: ehTv ? undefined : 'env(safe-area-inset-bottom)',
+        paddingLeft: ehTv ? undefined : 'env(safe-area-inset-left)',
+        paddingRight: ehTv ? undefined : 'env(safe-area-inset-right)',
+      }}
+    >
+      {/* Barra superior compacta e responsiva */}
+      <header className="shrink-0 w-full bg-slate-900/90 border-b border-slate-800/80 px-2.5 sm:px-5 py-1.5 sm:py-2 flex items-center justify-between gap-2 z-10">
+        <div className="flex items-center gap-2 min-w-0">
+          <button
+            type="button"
+            onClick={sairParaHome}
+            className="flex items-center gap-1.5 bg-slate-800 hover:bg-slate-700 border border-slate-700 rounded-full px-2.5 sm:px-3 py-1 text-xs text-slate-200 transition cursor-pointer shrink-0"
+          >
+            <ArrowLeft size={14} />
+            <span>Voltar</span>
+          </button>
 
-        <h1 className="text-sm sm:text-base font-bold text-amber-400">🦆 Revoada Retrô</h1>
+          <span
+            title={`Modo otimizado para ${perfil.rotulo}`}
+            className="hidden xs:inline-flex sm:inline-flex items-center gap-1 bg-slate-800/80 border border-slate-700/80 rounded-full px-2.5 py-1 text-[11px] text-slate-300 shrink-0"
+          >
+            <IconeDisp size={12} className="text-amber-400" />
+            <span>{perfil.rotulo}</span>
+          </span>
+        </div>
 
-        <div className="flex items-center gap-2">
+        <h1 className="text-xs sm:text-base font-bold text-amber-400 truncate">
+          🦆 Revoada Retrô
+        </h1>
+
+        <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
           {faseUi === 'menu' && (
-            <label className="flex items-center gap-1.5 text-xs text-slate-300">
-              Nível
+            <label className="flex items-center gap-1 text-xs text-slate-300">
+              <span className="hidden sm:inline">Nível</span>
               <select
                 value={nivelInicial}
                 onChange={mudarNivel}
-                className="bg-slate-800 border border-slate-700 rounded-lg px-2 py-1 text-xs text-white focus:outline-none focus:border-amber-500"
+                aria-label="Selecionar nível inicial"
+                className="bg-slate-800 border border-slate-700 rounded-lg px-1.5 sm:px-2 py-1 text-xs text-white focus:outline-none focus:border-amber-500"
               >
                 {Array.from({ length: 10 }, (_, k) => (
                   <option key={k + 1} value={k + 1}>
@@ -1070,30 +1334,57 @@ export default function HuntGame({ voltarHome }) {
               </select>
             </label>
           )}
+
+          <button
+            type="button"
+            onClick={alternarTelaCheia}
+            title={telaCheiaNativa ? 'Sair da tela cheia (F)' : 'Tela cheia (F)'}
+            aria-label={telaCheiaNativa ? 'Sair da tela cheia' : 'Tela cheia'}
+            className="bg-slate-800 hover:bg-slate-700 border border-slate-700 rounded-full p-1.5 sm:p-2 transition cursor-pointer text-slate-200 hover:text-amber-300"
+          >
+            {telaCheiaNativa ? <Minimize2 size={15} /> : <Maximize2 size={15} />}
+          </button>
+
           <button
             type="button"
             onClick={() => setMudo(alternarMudo())}
-            title={mudo ? 'Ativar som' : 'Silenciar'}
+            title={mudo ? 'Ativar som (M)' : 'Silenciar (M)'}
             aria-label={mudo ? 'Ativar som' : 'Silenciar'}
-            className="bg-slate-800 hover:bg-slate-700 border border-slate-700 rounded-full p-2 transition cursor-pointer"
+            className="bg-slate-800 hover:bg-slate-700 border border-slate-700 rounded-full p-1.5 sm:p-2 transition cursor-pointer"
           >
-            {mudo ? <VolumeX size={16} className="text-rose-400" /> : <Volume2 size={16} className="text-emerald-400" />}
+            {mudo ? <VolumeX size={15} className="text-rose-400" /> : <Volume2 size={15} className="text-emerald-400" />}
           </button>
         </div>
-      </div>
+      </header>
 
-      <canvas
-        ref={canvasRef}
-        width={W * ESC}
-        height={H * ESC}
-        onPointerDown={aoApontar}
-        onPointerMove={aoMover}
-        className="w-full max-w-3xl rounded-xl border-4 border-slate-700 shadow-2xl bg-black"
-        style={{ imageRendering: 'pixelated', aspectRatio: `${W} / ${H}`, cursor: ['menu', 'gameover', 'vitoria'].includes(faseUi) ? 'pointer' : 'none', touchAction: 'none' }}
-      />
-      <p className="text-xs text-slate-400 mt-3 text-center">
-        Clique ou toque para atirar · 3 tiros por rodada · P para pausar
-      </p>
+      {/* Palco central autoadaptativo: ocupa 100% da altura/largura disponível sem cortar nem rolar */}
+      <main
+        ref={palcoRef}
+        className="flex-1 min-h-0 w-full flex flex-col items-center justify-center p-1.5 sm:p-2.5 overflow-hidden"
+      >
+        <canvas
+          ref={canvasRef}
+          width={W * perfil.escInterna}
+          height={H * perfil.escInterna}
+          onPointerDown={aoApontar}
+          onPointerMove={aoMover}
+          className="rounded-lg sm:rounded-xl border-2 sm:border-4 border-slate-700/90 shadow-2xl bg-black block"
+          style={{
+            width: `${dimCanvas.width}px`,
+            height: `${dimCanvas.height}px`,
+            imageRendering: 'pixelated',
+            cursor: ['menu', 'gameover', 'vitoria'].includes(faseUi) ? 'pointer' : 'none',
+            touchAction: 'none',
+          }}
+        />
+      </main>
+
+      {/* Rodapé adaptativo conforme o dispositivo */}
+      <footer className="shrink-0 px-3 py-1 bg-slate-900/70 border-t border-slate-800/60 text-[11px] sm:text-xs text-slate-400 text-center truncate">
+        {perfil.tipo === 'smartphone' && perfil.retrato
+          ? 'Dica: gire o celular na horizontal para tela máxima · Toque para atirar'
+          : perfil.dica}
+      </footer>
     </div>
   );
 }
