@@ -34,7 +34,9 @@ import {
 
 const NOME_JOGO = 'Summit Rush Racing';
 const CHAVE_CONFIG_HILLSIDE = 'hub:summit-rush:config';
+const CHAVE_NOME_HILLSIDE = 'hub:summit-rush:nome';
 const GRAVIDADE = 400; // px/s² (≈ 25 m/s²: queda firme, sem flutuar)
+const DURACAO_CONTAGEM_MS = 2400; // 3 passos de 800ms (3 -> 2 -> 1 -> JÁ!)
 
 const lerConfigSalva = () => {
   try {
@@ -42,6 +44,14 @@ const lerConfigSalva = () => {
     return salvo ? { ...CONFIG_PADRAO_HILLSIDE, ...salvo } : { ...CONFIG_PADRAO_HILLSIDE };
   } catch {
     return { ...CONFIG_PADRAO_HILLSIDE };
+  }
+};
+
+const lerNomeSalvo = () => {
+  try {
+    return (localStorage.getItem(CHAVE_NOME_HILLSIDE) || '').trim().slice(0, 18);
+  } catch {
+    return '';
   }
 };
 
@@ -141,7 +151,6 @@ function calcularProximidadeCachoeira(pista, x) {
   return maxProx;
 }
 
-
 // Gera rampas, faixas de impulso e penhascos por cima da pista (determinístico pela seed,
 // então todos os jogadores da sala veem exatamente o mesmo traçado).
 function aplicarRampasEImpulsos(pistaOrig, distancia, seed) {
@@ -150,7 +159,10 @@ function aplicarRampasEImpulsos(pistaOrig, distancia, seed) {
   const inclBase = pistaOrig.inclinacaoNoX;
   let s = (Math.floor(seed) * 7919 + 13) % 233280;
   const rng = () => (s = (s * 9301 + 49297) % 233280) / 233280;
-  const sm = (t) => { const c = Math.max(0, Math.min(1, t)); return c * c * (3 - 2 * c); };
+  const sm = (t) => {
+    const c = Math.max(0, Math.min(1, t));
+    return c * c * (3 - 2 * c);
+  };
   const g = GRAVIDADE / 16;
   const vLip = Math.min(...CARROS_HILLSIDE.map((c) => c.velocidadeMax)) * 1.2;
   const ocupado = (a, b) =>
@@ -172,7 +184,6 @@ function aplicarRampasEImpulsos(pistaOrig, distancia, seed) {
     const Lp = H ? 12 : 22;
     let G = 0;
     if (tipo === 'abismo') {
-      // largura do vão = 55% do alcance de um salto com a velocidade mínima garantida pela faixa
       const th = Math.atan((1.6 * H) / Lr);
       const vx0 = vLip * Math.cos(th) * 0.93;
       const vy0 = vLip * Math.sin(th);
@@ -217,7 +228,10 @@ function aplicarRampasEImpulsos(pistaOrig, distancia, seed) {
   }
 
   const zonaEm = (px) => zonas.find((z) => px >= z.a && px <= z.b);
-  pista.alturaNoX = (px) => { const z = zonaEm(px); return z ? z.f(px) : base(px); };
+  pista.alturaNoX = (px) => {
+    const z = zonaEm(px);
+    return z ? z.f(px) : base(px);
+  };
   pista.inclinacaoNoX = (px) =>
     zonaEm(px)
       ? Math.atan2(pista.alturaNoX(px + 0.25) - pista.alturaNoX(px - 0.25), 0.5 * 16)
@@ -332,13 +346,27 @@ export default function HillsideGame({
   voltarHome,
   totalJogadores = 1,
   lider = '',
+  nomeJogador = '',
 }) {
   const meuId = socket?.id || 'local';
-  const souOLider = lider === socket?.id;
+  const souOLider = !socket || lider === socket?.id;
+
+  const nomePadraoMeu = useCallback(
+    (ehLiderAtual) => {
+      const limpo = (nomeJogador || '').trim();
+      if (limpo) return limpo.slice(0, 18);
+      const salvo = lerNomeSalvo();
+      if (salvo) return salvo;
+      if (ehLiderAtual) return 'Admin';
+      return `Piloto ${String(meuId).slice(0, 4).toUpperCase()}`;
+    },
+    [nomeJogador, meuId]
+  );
 
   // Estados de sala e corrida
   const [fase, setFase] = useState('LOBBY'); // 'LOBBY' | 'CONTAGEM' | 'CORRIDA' | 'PODIO'
   const [contagem, setContagem] = useState(3);
+  const [meuNome, setMeuNome] = useState(() => nomePadraoMeu(souOLider));
   const [carroSelecionadoId, setCarroSelecionadoId] = useState(CARROS_HILLSIDE[0].id);
   const [mapaSelecionadoId, setMapaSelecionadoId] = useState(MAPAS_HILLSIDE[0].id);
   const [distanciaSelecionada, setDistanciaSelecionada] = useState(1000);
@@ -371,7 +399,7 @@ export default function HillsideGame({
   const [isMobileTouch, setIsMobileTouch] = useState(false);
   const [emRetrato, setEmRetrato] = useState(false);
 
-  // Refs para o loop físico de alta precisão
+  // Refs para o loop físico e sincronização de alta precisão
   const canvasRef = useRef(null);
   const garagemCanvasRef = useRef(null);
   const pistaRef = useRef(null);
@@ -379,10 +407,23 @@ export default function HillsideGame({
   const controlesRef = useRef({ acelerar: false, frear: false, nitro: false });
   const oponentesRef = useRef({});
   const resultadosRef = useRef([]);
+  const jogadoresSalaRef = useRef({});
+  const partidaContabilizadaRef = useRef(false);
+  const largadaIdRef = useRef('');
+  const contagemInicioPerfRef = useRef(0);
   const inicioCorridaMsRef = useRef(0);
   const ultimoEnvioRedeRef = useRef(0);
   const ultimoHudMsRef = useRef(0);
   const estadoFisicaRef = useRef(null);
+
+  useEffect(() => {
+    jogadoresSalaRef.current = jogadoresSala;
+  }, [jogadoresSala]);
+
+  // Helper único para zerar qualquer comando de direção/aceleração preso
+  const resetarControles = useCallback(() => {
+    controlesRef.current = { acelerar: false, frear: false, nitro: false };
+  }, []);
 
   useEffect(() => {
     configRef.current = config;
@@ -392,6 +433,13 @@ export default function HillsideGame({
       /* ignora */
     }
   }, [config]);
+
+  // Atualiza nome padrão caso o status de líder chegue após a montagem
+  useEffect(() => {
+    if (!lerNomeSalvo() && !(nomeJogador || '').trim()) {
+      setMeuNome(souOLider ? 'Admin' : `Piloto ${String(meuId).slice(0, 4).toUpperCase()}`);
+    }
+  }, [souOLider, meuId, nomeJogador]);
 
   // Detecção de dispositivo móvel/touch e orientação horizontal
   useEffect(() => {
@@ -426,18 +474,22 @@ export default function HillsideGame({
     }
   };
 
+  const nomeExibicaoAtual =
+    (meuNome || '').trim() ||
+    (souOLider ? 'Admin' : `Piloto ${String(meuId).slice(0, 4).toUpperCase()}`);
+
   // Mantém registro local do jogador atual na sala
   useEffect(() => {
     setJogadoresSala((prev) => ({
       ...prev,
       [meuId]: {
         id: meuId,
-        nome: souOLider ? 'Admin' : prev[meuId]?.nome || `Piloto ${meuId.slice(0, 4).toUpperCase()}`,
+        nome: nomeExibicaoAtual,
         carroId: carroSelecionadoId,
         lider: souOLider,
       },
     }));
-  }, [meuId, souOLider, carroSelecionadoId]);
+  }, [meuId, souOLider, carroSelecionadoId, nomeExibicaoAtual]);
 
   const emitirEventoJogo = useCallback(
     (payload) => {
@@ -454,15 +506,24 @@ export default function HillsideGame({
     [socket, codigoSala, meuId]
   );
 
-  // Anuncia escolha de carro ao entrar ou trocar
+  // Anuncia escolha de carro e nome ao entrar, trocar ou receber novos pilotos
   useEffect(() => {
     emitirEventoJogo({
       tipo: 'ESCOLHA_CARRO',
       jogadorId: meuId,
+      nome: nomeExibicaoAtual,
       carroId: carroSelecionadoId,
       ehLider: souOLider,
     });
-  }, [carroSelecionadoId, meuId, souOLider, emitirEventoJogo]);
+  }, [carroSelecionadoId, meuId, souOLider, nomeExibicaoAtual, emitirEventoJogo]);
+
+  // Solicita sincronia dos demais jogadores ao entrar na sala
+  useEffect(() => {
+    emitirEventoJogo({
+      tipo: 'PEDIR_SINCRONIA',
+      jogadorId: meuId,
+    });
+  }, [meuId, emitirEventoJogo]);
 
   // Desenha a cena da Garagem com os pilotos lado a lado no Lobby
   useEffect(() => {
@@ -559,16 +620,17 @@ export default function HillsideGame({
 
         ctx.fillStyle = 'rgba(15, 23, 42, 0.88)';
         ctx.beginPath();
-        ctx.roundRect(cx - 56, yChao - 72, 112, 28, 6);
+        ctx.roundRect(cx - 58, yChao - 72, 116, 28, 6);
         ctx.fill();
         ctx.strokeStyle = pid === meuId ? '#34d399' : '#475569';
         ctx.lineWidth = 1;
         ctx.stroke();
 
+        const rotuloPiloto = info?.nome || `Piloto ${String(pid).slice(0, 4).toUpperCase()}`;
         ctx.fillStyle = '#f8fafc';
         ctx.font = 'bold 10px sans-serif';
         ctx.textAlign = 'center';
-        ctx.fillText(pid === meuId ? `${info?.nome} (Você)` : info?.nome, cx, yChao - 60);
+        ctx.fillText(pid === meuId ? `${rotuloPiloto} (Você)` : rotuloPiloto, cx, yChao - 60);
 
         ctx.fillStyle = '#fbbf24';
         ctx.font = 'bold 9px sans-serif';
@@ -584,6 +646,9 @@ export default function HillsideGame({
   // Inicializa o estado físico do carro do jogador para uma nova corrida
   const prepararFisicaCorrida = useCallback(
     (mapaId, distancia, seed, condicaoObj) => {
+      resetarControles();
+      partidaContabilizadaRef.current = false;
+
       const pista = aplicarRampasEImpulsos(
         gerarPistaHillside(mapaId, distancia, seed, condicaoObj.id),
         distancia,
@@ -602,9 +667,10 @@ export default function HillsideGame({
         y: yChao - 18,
         vx: 0,
         vy: 0,
-        angulo: 0,
+        angulo: pista.inclinacaoNoX(xInicial),
         velAngular: 0,
         noChao: true,
+        largou: false, // só libera movimento após o jogador acionar acelerador/freio/nitro
         rotacaoAcumuladaAr: 0,
         flips: 0,
         combustivel: 100,
@@ -638,55 +704,92 @@ export default function HillsideGame({
         avisoFlutuante: '',
       });
     },
-    []
+    [resetarControles]
   );
 
-  // Registra chegada e atualiza placar da sala (classificação + confrontos)
+  // Registra chegada ordenando rigorosamente pelo menor tempo (tempoMs)
   const registrarChegadaJogador = useCallback(
-    (jogadorId, tempoMs, carroId, flips) => {
+    (jogadorId, tempoMs, carroId, flips, nomeChegada) => {
+      if (nomeChegada) {
+        setJogadoresSala((prev) => ({
+          ...prev,
+          [jogadorId]: {
+            id: jogadorId,
+            nome: nomeChegada,
+            carroId: carroId || prev[jogadorId]?.carroId || CARROS_HILLSIDE[0].id,
+            lider: Boolean(prev[jogadorId]?.lider),
+          },
+        }));
+      }
+
       setResultadosCorrida((prev) => {
         if (prev.some((r) => r.jogadorId === jogadorId)) return prev;
 
-        const novoItem = {
-          jogadorId,
-          tempoMs,
-          carroId,
-          flips,
-          posicao: prev.length + 1,
-        };
-        const atualizados = [...prev, novoItem];
-        resultadosRef.current = atualizados;
-
-        if (novoItem.posicao === 1) {
-          setVitoriasPorJogador((vPrev) => ({
-            ...vPrev,
-            [jogadorId]: (vPrev[jogadorId] || 0) + 1,
+        const combinados = [
+          ...prev,
+          {
+            jogadorId,
+            nome: nomeChegada || jogadoresSalaRef.current[jogadorId]?.nome || '',
+            tempoMs: Math.max(1, Number(tempoMs) || 1),
+            carroId,
+            flips: flips || 0,
+          },
+        ]
+          .sort((a, b) => a.tempoMs - b.tempoMs || a.jogadorId.localeCompare(b.jogadorId))
+          .map((item, idx) => ({
+            ...item,
+            posicao: idx + 1,
           }));
 
-          setConfrontosDiretos((cPrev) => {
-            const copia = { ...cPrev };
-            const idsPresentes = Object.keys(jogadoresSala);
-            idsPresentes.forEach((outroId) => {
-              if (outroId === jogadorId) return;
-              const chave = `${jogadorId}>${outroId}`;
-              copia[chave] = (copia[chave] || 0) + 1;
-            });
-            return copia;
-          });
-        }
-
-        if (atualizados.length >= Math.max(1, totalJogadores)) {
-          setFase('PODIO');
-          pararMotorAudio();
-        }
-
-        return atualizados;
+        resultadosRef.current = combinados;
+        return combinados;
       });
     },
-    [jogadoresSala, totalJogadores]
+    []
   );
 
-  // Listener de eventos multiplayer
+  // Fecha a corrida e abre o Pódio assim que todos os jogadores ativos concluírem
+  useEffect(() => {
+    if (fase !== 'CORRIDA') return;
+    const totalEsperado = Math.max(1, totalJogadores);
+    if (resultadosCorrida.length >= totalEsperado) {
+      resetarControles();
+      setFase('PODIO');
+      pararMotorAudio();
+    }
+  }, [fase, resultadosCorrida.length, totalJogadores, resetarControles]);
+
+  // Contabiliza vitórias e confrontos diretos UMA ÚNICA VEZ ao entrar no Pódio
+  useEffect(() => {
+    if (fase !== 'PODIO' || partidaContabilizadaRef.current) return;
+    if (resultadosCorrida.length === 0) return;
+
+    partidaContabilizadaRef.current = true;
+    const ordenados = [...resultadosCorrida].sort((a, b) => a.tempoMs - b.tempoMs);
+    const campeao = ordenados[0];
+
+    if (campeao) {
+      setVitoriasPorJogador((vPrev) => ({
+        ...vPrev,
+        [campeao.jogadorId]: (vPrev[campeao.jogadorId] || 0) + 1,
+      }));
+    }
+
+    if (ordenados.length > 1) {
+      setConfrontosDiretos((cPrev) => {
+        const copia = { ...cPrev };
+        for (let i = 0; i < ordenados.length; i += 1) {
+          for (let j = i + 1; j < ordenados.length; j += 1) {
+            const chave = `${ordenados[i].jogadorId}>${ordenados[j].jogadorId}`;
+            copia[chave] = (copia[chave] || 0) + 1;
+          }
+        }
+        return copia;
+      });
+    }
+  }, [fase, resultadosCorrida]);
+
+  // Listener de eventos multiplayer e presença na sala
   useEffect(() => {
     if (!socket) return;
 
@@ -694,30 +797,105 @@ export default function HillsideGame({
       if (!dados || dados.jogo !== 'hillside') return;
 
       if (dados.tipo === 'ESCOLHA_CARRO') {
+        const nomeRecebido =
+          (dados.nome || '').trim() ||
+          (dados.ehLider
+            ? 'Admin'
+            : `Piloto ${String(dados.jogadorId).slice(0, 4).toUpperCase()}`);
+
         setJogadoresSala((prev) => ({
           ...prev,
           [dados.jogadorId]: {
             id: dados.jogadorId,
-            nome: dados.ehLider
-              ? 'Admin'
-              : prev[dados.jogadorId]?.nome || `Piloto ${String(dados.jogadorId).slice(0, 4).toUpperCase()}`,
+            nome: nomeRecebido,
             carroId: dados.carroId,
             lider: Boolean(dados.ehLider),
           },
         }));
+      } else if (dados.tipo === 'PEDIR_SINCRONIA' && dados.jogadorId !== meuId) {
+        emitirEventoJogo({
+          tipo: 'ESCOLHA_CARRO',
+          jogadorId: meuId,
+          nome: nomeExibicaoAtual,
+          carroId: carroSelecionadoId,
+          ehLider: souOLider,
+        });
+        if (souOLider) {
+          emitirEventoJogo({
+            tipo: 'CONFIG_LOBBY',
+            mapaId: mapaSelecionadoId,
+            distancia: distanciaSelecionada,
+          });
+        }
       } else if (dados.tipo === 'CONFIG_LOBBY') {
         if (dados.mapaId) setMapaSelecionadoId(dados.mapaId);
         if (dados.distancia) setDistanciaSelecionada(dados.distancia);
       } else if (dados.tipo === 'INICIAR_CORRIDA') {
+        if (dados.largadaId && largadaIdRef.current === dados.largadaId) return;
+        largadaIdRef.current = dados.largadaId || `${dados.seed}`;
+
         const cond = CONDICOES_PISTA.find((c) => c.id === dados.condicaoId) || CONDICOES_PISTA[0];
         setMapaSelecionadoId(dados.mapaId);
         setDistanciaSelecionada(dados.distancia);
         setCondicaoAtual(cond);
         setSeedCorrida(dados.seed);
         prepararFisicaCorrida(dados.mapaId, dados.distancia, dados.seed, cond);
+        contagemInicioPerfRef.current = performance.now();
         setContagem(3);
         setFase('CONTAGEM');
+      } else if (dados.tipo === 'SINAL_LARGADA') {
+        // Sincroniza o exato instante de partida com o Admin caso haja pequena latência na contagem
+        if (
+          dados.largadaId &&
+          dados.largadaId === largadaIdRef.current &&
+          fase === 'CONTAGEM'
+        ) {
+          resetarControles();
+          if (configRef.current.efeitosSonoros) {
+            tocarEfeitoCorrida('largada', true);
+          }
+          inicioCorridaMsRef.current = performance.now();
+          setContagem(0);
+          setFase('CORRIDA');
+        }
       } else if (dados.tipo === 'PROGRESSO' && dados.jogadorId !== meuId) {
+        // Recuperação automática caso o pacote INICIAR_CORRIDA tenha se perdido para este piloto
+        if (
+          fase === 'LOBBY' &&
+          dados.largadaId &&
+          dados.largadaId !== largadaIdRef.current &&
+          dados.mapaId &&
+          dados.distancia &&
+          dados.seed
+        ) {
+          largadaIdRef.current = dados.largadaId;
+          const cond =
+            CONDICOES_PISTA.find((c) => c.id === dados.condicaoId) || CONDICOES_PISTA[0];
+          setMapaSelecionadoId(dados.mapaId);
+          setDistanciaSelecionada(dados.distancia);
+          setCondicaoAtual(cond);
+          setSeedCorrida(dados.seed);
+          prepararFisicaCorrida(dados.mapaId, dados.distancia, dados.seed, cond);
+          inicioCorridaMsRef.current = performance.now();
+          setContagem(0);
+          setFase('CORRIDA');
+        }
+
+        if (dados.nome) {
+          setJogadoresSala((prev) => {
+            if (prev[dados.jogadorId]?.nome === dados.nome) return prev;
+            return {
+              ...prev,
+              [dados.jogadorId]: {
+                id: dados.jogadorId,
+                nome: dados.nome,
+                carroId: dados.carroId || prev[dados.jogadorId]?.carroId || CARROS_HILLSIDE[0].id,
+                lider: Boolean(prev[dados.jogadorId]?.lider),
+              },
+            };
+          });
+        }
+
         oponentesRef.current[dados.jogadorId] = {
           x: dados.x,
           y: dados.y,
@@ -730,23 +908,73 @@ export default function HillsideGame({
           atualizadoEm: performance.now(),
         };
       } else if (dados.tipo === 'CHEGADA') {
-        registrarChegadaJogador(dados.jogadorId, dados.tempoMs, dados.carroId, dados.flips || 0);
+        registrarChegadaJogador(
+          dados.jogadorId,
+          dados.tempoMs,
+          dados.carroId,
+          dados.flips || 0,
+          dados.nome
+        );
       } else if (dados.tipo === 'VOLTAR_LOBBY') {
+        resetarControles();
         pararMotorAudio();
         setFase('LOBBY');
       }
     };
 
+    const aoSincronizarListaSala = (payload) => {
+      const lista = Array.isArray(payload) ? payload : payload?.jogadores;
+      if (!Array.isArray(lista)) return;
+      const ativos = new Set(lista.map((item) => (typeof item === 'string' ? item : item?.id)).filter(Boolean));
+      if (ativos.size === 0) return;
+
+      setJogadoresSala((prev) => {
+        const filtrado = {};
+        Object.keys(prev).forEach((id) => {
+          if (ativos.has(id) || id === meuId) filtrado[id] = prev[id];
+        });
+        return filtrado;
+      });
+
+      emitirEventoJogo({
+        tipo: 'ESCOLHA_CARRO',
+        jogadorId: meuId,
+        nome: nomeExibicaoAtual,
+        carroId: carroSelecionadoId,
+        ehLider: souOLider,
+      });
+    };
+
     socket.on('atualizar-jogo', aoAtualizarJogo);
-    return () => socket.off('atualizar-jogo', aoAtualizarJogo);
-  }, [socket, meuId, prepararFisicaCorrida, registrarChegadaJogador]);
+    socket.on('jogador-conectado', aoSincronizarListaSala);
+    socket.on('jogador-desconectado', aoSincronizarListaSala);
+    return () => {
+      socket.off('atualizar-jogo', aoAtualizarJogo);
+      socket.off('jogador-conectado', aoSincronizarListaSala);
+      socket.off('jogador-desconectado', aoSincronizarListaSala);
+    };
+  }, [
+    socket,
+    meuId,
+    fase,
+    souOLider,
+    nomeExibicaoAtual,
+    carroSelecionadoId,
+    mapaSelecionadoId,
+    distanciaSelecionada,
+    emitirEventoJogo,
+    prepararFisicaCorrida,
+    registrarChegadaJogador,
+    resetarControles,
+  ]);
 
   useEffect(() => {
     if (totalJogadores < 1 && fase !== 'LOBBY') {
+      resetarControles();
       pararMotorAudio();
       setFase('LOBBY');
     }
-  }, [totalJogadores, fase]);
+  }, [totalJogadores, fase, resetarControles]);
 
   const alterarMapaAdmin = (novoMapaId) => {
     if (!souOLider) return;
@@ -768,27 +996,36 @@ export default function HillsideGame({
     });
   };
 
-  const darLargadaAdmin = () => {
-    if (!souOLider || totalJogadores < 1) return;
+  const darLargadaAdmin = (e) => {
+    if (e?.currentTarget) e.currentTarget.blur();
+    if (!souOLider || totalJogadores < 1 || fase !== 'LOBBY') return;
+
     const novaSeed = Math.floor(Math.random() * 1_000_000);
     const condicaoSorteada = CONDICOES_PISTA[Math.floor(Math.random() * CONDICOES_PISTA.length)];
+    const largadaId = `${Date.now()}-${novaSeed}`;
+    largadaIdRef.current = largadaId;
 
-    setSeedCorrida(novaSeed);
-    setCondicaoAtual(condicaoSorteada);
-    prepararFisicaCorrida(mapaSelecionadoId, distanciaSelecionada, novaSeed, condicaoSorteada);
-    setContagem(3);
-    setFase('CONTAGEM');
-
+    // 1. Dispara o evento na rede ANTES de gerar a pista localmente para minimizar qualquer latência
     emitirEventoJogo({
       tipo: 'INICIAR_CORRIDA',
+      largadaId,
       mapaId: mapaSelecionadoId,
       distancia: distanciaSelecionada,
       seed: novaSeed,
       condicaoId: condicaoSorteada.id,
     });
+
+    // 2. Inicia localmente no mesmo instante
+    setSeedCorrida(novaSeed);
+    setCondicaoAtual(condicaoSorteada);
+    prepararFisicaCorrida(mapaSelecionadoId, distanciaSelecionada, novaSeed, condicaoSorteada);
+    contagemInicioPerfRef.current = performance.now();
+    setContagem(3);
+    setFase('CONTAGEM');
   };
 
   const voltarParaLobbySala = () => {
+    resetarControles();
     pararMotorAudio();
     setFase('LOBBY');
     if (souOLider) {
@@ -796,36 +1033,60 @@ export default function HillsideGame({
     }
   };
 
-  // Contagem regressiva 3 -> 2 -> 1 -> JÁ!
+  // Contagem regressiva determinística 3 -> 2 -> 1 -> JÁ! ancorada em performance.now()
   useEffect(() => {
     if (fase !== 'CONTAGEM') return;
-    const carroAtual = CARROS_HILLSIDE.find((c) => c.id === carroSelecionadoId) || CARROS_HILLSIDE[0];
 
+    resetarControles();
+    const carroAtual = CARROS_HILLSIDE.find((c) => c.id === carroSelecionadoId) || CARROS_HILLSIDE[0];
     iniciarMotorAudio(carroAtual);
-    if (configRef.current.efeitosSonoros) {
-      tocarEfeitoCorrida('beep', true);
+
+    if (!contagemInicioPerfRef.current) {
+      contagemInicioPerfRef.current = performance.now();
     }
 
-    const timer = setInterval(() => {
-      setContagem((prev) => {
-        if (prev <= 1) {
-          clearInterval(timer);
-          if (configRef.current.efeitosSonoros) {
-            tocarEfeitoCorrida('largada', true);
-          }
-          inicioCorridaMsRef.current = performance.now();
-          setFase('CORRIDA');
-          return 0;
+    let ultimoPassoTocado = 4;
+    let encerrado = false;
+
+    const verificarContagem = () => {
+      if (encerrado) return;
+      const decorrido = performance.now() - contagemInicioPerfRef.current;
+
+      if (decorrido >= DURACAO_CONTAGEM_MS) {
+        encerrado = true;
+        resetarControles();
+        if (configRef.current.efeitosSonoros) {
+          tocarEfeitoCorrida('largada', true);
         }
+        inicioCorridaMsRef.current = performance.now();
+        setContagem(0);
+        setFase('CORRIDA');
+        if (souOLider) {
+          emitirEventoJogo({
+            tipo: 'SINAL_LARGADA',
+            largadaId: largadaIdRef.current,
+          });
+        }
+        return;
+      }
+
+      const passoAtual = Math.max(1, 3 - Math.floor(decorrido / 800));
+      if (passoAtual !== ultimoPassoTocado) {
+        ultimoPassoTocado = passoAtual;
+        setContagem(passoAtual);
         if (configRef.current.efeitosSonoros) {
           tocarEfeitoCorrida('beep', true);
         }
-        return prev - 1;
-      });
-    }, 850);
+      }
+    };
 
-    return () => clearInterval(timer);
-  }, [fase, carroSelecionadoId]);
+    verificarContagem();
+    const timer = setInterval(verificarContagem, 40);
+    return () => {
+      encerrado = true;
+      clearInterval(timer);
+    };
+  }, [fase, carroSelecionadoId, souOLider, emitirEventoJogo, resetarControles]);
 
   // Ativa N2O (5 segundos de boost após pegar o cilindro perto da chegada)
   const acionarNitro = useCallback(() => {
@@ -833,6 +1094,7 @@ export default function HillsideGame({
     if (!est || fase !== 'CORRIDA' || est.capotado || est.finalizou) return;
     if (!est.nitroPronto) return;
 
+    est.largou = true;
     est.nitroPronto = false;
     est.nitroAte = performance.now() + 5000;
     est.avisoTexto = 'NITRO N2O ATIVADO! (5s)';
@@ -842,10 +1104,10 @@ export default function HillsideGame({
     }
   }, [fase]);
 
-  // Controles de Teclado
+  // Controles de Teclado + proteção contra tecla presa ao sair da janela/aba
   useEffect(() => {
     const aoPressionar = (e) => {
-      if (modalAberto) return;
+      if (modalAberto || document.activeElement?.tagName === 'INPUT') return;
       if (e.code === 'ArrowRight' || e.code === 'KeyD') {
         e.preventDefault();
         controlesRef.current.acelerar = true;
@@ -869,17 +1131,28 @@ export default function HillsideGame({
       }
     };
 
+    const aoPerderFoco = () => {
+      resetarControles();
+    };
+
     window.addEventListener('keydown', aoPressionar);
     window.addEventListener('keyup', aoSoltar);
+    window.addEventListener('blur', aoPerderFoco);
+    document.addEventListener('visibilitychange', aoPerderFoco);
     return () => {
       window.removeEventListener('keydown', aoPressionar);
       window.removeEventListener('keyup', aoSoltar);
+      window.removeEventListener('blur', aoPerderFoco);
+      document.removeEventListener('visibilitychange', aoPerderFoco);
     };
-  }, [modalAberto, acionarNitro]);
+  }, [modalAberto, acionarNitro, resetarControles]);
 
   useEffect(() => {
-    return () => pararMotorAudio();
-  }, []);
+    return () => {
+      resetarControles();
+      pararMotorAudio();
+    };
+  }, [resetarControles]);
 
   // =========================================================================
   // LOOP PRINCIPAL DE FÍSICA E RENDERIZAÇÃO DO CANVAS (30 / 60 / AUTO FPS)
@@ -1002,6 +1275,10 @@ export default function HillsideGame({
 
         if (!est.capotado) {
           const { acelerar, frear } = controlesRef.current;
+          if (acelerar || frear || nitroAtivo) {
+            est.largou = true;
+          }
+
           const temCombustivel = est.combustivel > 0;
           const inclChao = pista.inclinacaoNoX(est.x);
 
@@ -1061,11 +1338,9 @@ export default function HillsideGame({
                 const alturaTopoObs = ySoloObs - obs.altura;
                 const baseRodasY = est.y + alturaCentroVeiculo;
 
-                // Se saltou alto o bastante, passa limpo por cima do obstáculo!
                 const saltouPorCima = !est.noChao && baseRodasY < alturaTopoObs - 2;
 
                 if (!saltouPorCima && Math.abs(distanciaCentro) < raioContato) {
-                  // 1. Impacto frontal inicial (quando a frente atinge a pedra ou tronco)
                   const ultimoImpacto = est.obstaculosAtingidos.get(`hit-${obs.id}`) || 0;
                   if (agoraMs - ultimoImpacto > 650 && Math.abs(est.vx) > 2.5) {
                     est.obstaculosAtingidos.set(`hit-${obs.id}`, agoraMs);
@@ -1084,7 +1359,6 @@ export default function HillsideGame({
                         ? 0.15
                         : Math.min(0.58, 0.26 * severidade);
                       est.vx *= 1 - perdaVel;
-                      // Empinada controlada para não capotar o carro ao bater no obstáculo
                       est.velAngular -= (0.45 + severidade * 0.52) * (est.vx >= 0 ? 1 : -1);
                       est.compressaoSuspensao = Math.min(6, 3.0 + severidade * 2.2);
                       est.tremorImpactoAte = agoraMs + 210;
@@ -1117,7 +1391,6 @@ export default function HillsideGame({
                       }
                     }
                   } else if (Math.abs(est.vx) > 5) {
-                    // Som contínuo de rolagem sobre a pedra ou tronco
                     const ultimoRolar = est.obstaculosAtingidos.get(`roll-${obs.id}`) || 0;
                     if (agoraMs - ultimoRolar > 220) {
                       est.obstaculosAtingidos.set(`roll-${obs.id}`, agoraMs);
@@ -1130,7 +1403,6 @@ export default function HillsideGame({
                     }
                   }
 
-                  // 2. Torque suave da roda ao transpor o obstáculo (sem tombar o carro)
                   const inclRelativa = est.angulo - inclChao;
                   if (distanciaCentro > 0) {
                     if (inclRelativa > -0.45) {
@@ -1148,7 +1420,7 @@ export default function HillsideGame({
           }
 
           // ---------------------------------------------------------------
-          // FAIXAS DE IMPULSO: aceleram o carro para vencer rampas e penhascos
+          // FAIXAS DE IMPULSO
           // ---------------------------------------------------------------
           const faixa = (pista.impulsos || []).find((p) => est.x >= p.x0 && est.x <= p.x1);
           if (faixa && est.noChao) {
@@ -1167,118 +1439,120 @@ export default function HillsideGame({
 
           // ---------------------------------------------------------------
           // B. SOLO, DECOLAGEM E QUEDA (subpassos: estável mesmo em alta velocidade)
-          // Unidades: x/vx em metros, y/vy em pixels (16 px = 1 m).
           // ---------------------------------------------------------------
           const semiEixo = 1.1;
           const superf = (px) => pista.alturaNoX(px) - calcularElevacaoObstaculo(pista, px);
-          const nSub = Math.max(1, Math.ceil(dt / (1 / 120)));
-          const sdt = dt / nSub;
 
-          for (let sp = 0; sp < nSub; sp += 1) {
-            if (est.noChao) {
-              if (Math.abs(est.rotacaoAcumuladaAr) >= Math.PI * 1.65) {
-                const voltas = Math.max(1, Math.round(Math.abs(est.rotacaoAcumuladaAr) / (Math.PI * 2)));
-                const tipoFlip = est.rotacaoAcumuladaAr < 0 ? 'BACKFLIP' : 'FRONTFLIP';
-                est.flips += voltas;
-                est.combustivel = Math.min(100, est.combustivel + 12 * voltas);
-                est.vx = Math.min(velMax * 1.15, est.vx + 6.5);
-                est.avisoTexto = `${tipoFlip}! +COMBUSTÍVEL & IMPULSO`;
-                est.avisoAte = agoraMs + 1800;
-                if (cfg.efeitosSonoros) tocarEfeitoCorrida('flip', true);
-              }
-              est.rotacaoAcumuladaAr = 0;
+          // Mantém o veículo freado na linha de partida até o jogador acelerar/frear
+          if (!est.largou) {
+            est.vx = 0;
+            est.vy = 0;
+            est.noChao = true;
+            est.y = superf(est.x) - alturaCentroVeiculo;
+            est.angulo = pista.inclinacaoNoX(est.x);
+          } else {
+            const nSub = Math.max(1, Math.ceil(dt / (1 / 120)));
+            const sdt = dt / nSub;
 
-              // Inclinação real do terreno medida sob as rodas (traseira e dianteira)
-              const yT = superf(est.x - semiEixo);
-              const yC = superf(est.x);
-              const yF = superf(est.x + semiEixo);
-              const angF = Math.atan2(yF - yC, semiEixo * 16);
-              const angT = Math.atan2(yC - yT, semiEixo * 16);
-              const inclAtual = angF > 0.9 ? angT : (angF + angT) / 2; // borda de penhasco: ignora a roda da frente
+            for (let sp = 0; sp < nSub; sp += 1) {
+              if (est.noChao) {
+                if (Math.abs(est.rotacaoAcumuladaAr) >= Math.PI * 1.65) {
+                  const voltas = Math.max(1, Math.round(Math.abs(est.rotacaoAcumuladaAr) / (Math.PI * 2)));
+                  const tipoFlip = est.rotacaoAcumuladaAr < 0 ? 'BACKFLIP' : 'FRONTFLIP';
+                  est.flips += voltas;
+                  est.combustivel = Math.min(100, est.combustivel + 12 * voltas);
+                  est.vx = Math.min(velMax * 1.15, est.vx + 6.5);
+                  est.avisoTexto = `${tipoFlip}! +COMBUSTÍVEL & IMPULSO`;
+                  est.avisoAte = agoraMs + 1800;
+                  if (cfg.efeitosSonoros) tocarEfeitoCorrida('flip', true);
+                }
+                est.rotacaoAcumuladaAr = 0;
 
-              let diffAng = inclAtual - est.angulo;
-              while (diffAng > Math.PI) diffAng -= Math.PI * 2;
-              while (diffAng < -Math.PI) diffAng += Math.PI * 2;
-              const passoAng = diffAng * Math.min(1, sdt * 19);
-              est.angulo += passoAng;
-              est.velAngSolo = Math.max(-4, Math.min(4, passoAng / sdt));
-              est.velAngular *= Math.pow(0.28, sdt * 10);
+                const yT = superf(est.x - semiEixo);
+                const yC = superf(est.x);
+                const yF = superf(est.x + semiEixo);
+                const angF = Math.atan2(yF - yC, semiEixo * 16);
+                const angT = Math.atan2(yC - yT, semiEixo * 16);
+                const inclAtual = angF > 0.9 ? angT : (angF + angT) / 2;
 
-              est.vx += Math.sin(inclAtual) * 34 * sdt;
-              if (acelerar || nitroAtivo) est.vx += aceleracao * sdt;
-              if (frear) est.vx -= aceleracao * 0.95 * sdt;
-              est.vx -= (condicaoAtual.vento || 0) * sdt;
-              if (!noImpulso) est.vx *= Math.pow(0.86, sdt * 10);
-              est.vx = Math.max(-14, Math.min(velTeto, est.vx));
+                let diffAng = inclAtual - est.angulo;
+                while (diffAng > Math.PI) diffAng -= Math.PI * 2;
+                while (diffAng < -Math.PI) diffAng += Math.PI * 2;
+                const passoAng = diffAng * Math.min(1, sdt * 19);
+                est.angulo += passoAng;
+                est.velAngSolo = Math.max(-4, Math.min(4, passoAng / sdt));
+                est.velAngular *= Math.pow(0.28, sdt * 10);
 
-              const yAntes = superf(est.x) - alturaCentroVeiculo;
-              est.x = Math.max(2, est.x + est.vx * sdt);
-              const yDepois = superf(est.x) - alturaCentroVeiculo;
+                est.vx += Math.sin(inclAtual) * 34 * sdt;
+                if (acelerar || nitroAtivo) est.vx += aceleracao * sdt;
+                if (frear) est.vx -= aceleracao * 0.95 * sdt;
+                est.vx -= (condicaoAtual.vento || 0) * sdt;
+                if (!noImpulso) est.vx *= Math.pow(0.86, sdt * 10);
+                est.vx = Math.max(-14, Math.min(velTeto, est.vx));
 
-              const vyNecessario = (yDepois - yAntes) / sdt;
-              // Quanto mais rápido, mais o carro "gruda" no chão (downforce): cristas suaves não lançam mais
-              const vyBalistico = est.vy + (GRAVIDADE + est.vx * 9) * sdt;
+                const yAntes = superf(est.x) - alturaCentroVeiculo;
+                est.x = Math.max(2, est.x + est.vx * sdt);
+                const yDepois = superf(est.x) - alturaCentroVeiculo;
 
-              // O chão "foge" mais rápido que a queda livre => decola (topo de rampa, crista, penhasco)
-              if (est.vx > 5 && vyNecessario > vyBalistico + 5) {
-                est.noChao = false;
-                est.vy = vyBalistico;
-                est.y = yAntes + est.vy * sdt;
-                est.velAngular = est.velAngSolo || 0;
+                const vyNecessario = (yDepois - yAntes) / sdt;
+                const vyBalistico = est.vy + (GRAVIDADE + est.vx * 9) * sdt;
+
+                if (est.vx > 5 && vyNecessario > vyBalistico + 5) {
+                  est.noChao = false;
+                  est.vy = vyBalistico;
+                  est.y = yAntes + est.vy * sdt;
+                  est.velAngular = est.velAngSolo || 0;
+                } else {
+                  est.noChao = true;
+                  est.y = yDepois;
+                  est.vy = vyNecessario;
+                }
               } else {
-                est.noChao = true;
-                est.y = yDepois;
-                est.vy = vyNecessario;
-              }
-            } else {
-              // NO AR: gravidade constante, pouco arrasto e rotação que se conserva
-              est.vy += GRAVIDADE * sdt * (est.vy > 0 ? 1.3 : 1); // desce mais rápido do que sobe
-              est.vx *= Math.pow(0.992, sdt * 10);
-              const xAnt = est.x;
-              est.x = Math.max(2, est.x + est.vx * sdt);
-              est.y += est.vy * sdt;
+                est.vy += GRAVIDADE * sdt * (est.vy > 0 ? 1.3 : 1);
+                est.vx *= Math.pow(0.992, sdt * 10);
+                const xAnt = est.x;
+                est.x = Math.max(2, est.x + est.vx * sdt);
+                est.y += est.vy * sdt;
 
-              // Bateu de frente na parede do penhasco/barranco: rebate em vez de teleportar para cima
-              if (est.y > superf(est.x) - alturaCentroVeiculo + 30) {
-                est.x = xAnt;
-                est.vx = -Math.abs(est.vx) * 0.1;
-                est.velAngular *= 0.5;
-              }
-
-              const torqueAr = (carro.controleAr || 5.2) * 1.8;
-              if (acelerar) est.velAngular -= torqueAr * sdt; // Backflip
-              if (frear) est.velAngular += torqueAr * sdt; // Frontflip
-              if (!acelerar && !frear && est.vx > 3) {
-                // Sem comando: o nariz acompanha a trajetória e o carro "tende a cair" de frente
-                let dTraj = Math.atan2(est.vy, est.vx * 16) - est.angulo;
-                while (dTraj > Math.PI) dTraj -= Math.PI * 2;
-                while (dTraj < -Math.PI) dTraj += Math.PI * 2;
-                est.velAngular += dTraj * 2.4 * sdt;
-              }
-              est.velAngular *= Math.pow(0.86, sdt * 10);
-              const deltaAng = est.velAngular * sdt;
-              est.angulo += deltaAng;
-              est.rotacaoAcumuladaAr += deltaAng;
-
-              // Pouso
-              const chaoPouso = superf(est.x) - alturaCentroVeiculo;
-              if (est.y >= chaoPouso && est.vy >= 0) {
-                const impactoVy = est.vy;
-                est.y = chaoPouso;
-                est.noChao = true;
-                est.compressaoSuspensao = Math.min(6, impactoVy * 0.07);
-                if (impactoVy > 220 && cfg.efeitosEspeciais) {
-                  est.tremorImpactoAte = agoraMs + 200;
-                  est.tremorIntensidade = Math.min(5, impactoVy / 90);
+                if (est.y > superf(est.x) - alturaCentroVeiculo + 30) {
+                  est.x = xAnt;
+                  est.vx = -Math.abs(est.vx) * 0.1;
+                  est.velAngular *= 0.5;
                 }
 
-                const slopePxM = (superf(est.x + 0.5) - superf(est.x - 0.5)) / 1.0;
-                const inclPouso = Math.atan2(slopePxM, 16);
-                let erroPouso = Math.abs(est.angulo - inclPouso) % (Math.PI * 2);
-                if (erroPouso > Math.PI) erroPouso = Math.PI * 2 - erroPouso;
-                if (erroPouso > 0.75 && erroPouso < 2.2) est.vx *= 0.88;
+                const torqueAr = (carro.controleAr || 5.2) * 1.8;
+                if (acelerar) est.velAngular -= torqueAr * sdt;
+                if (frear) est.velAngular += torqueAr * sdt;
+                if (!acelerar && !frear && est.vx > 3) {
+                  let dTraj = Math.atan2(est.vy, est.vx * 16) - est.angulo;
+                  while (dTraj > Math.PI) dTraj -= Math.PI * 2;
+                  while (dTraj < -Math.PI) dTraj += Math.PI * 2;
+                  est.velAngular += dTraj * 2.4 * sdt;
+                }
+                est.velAngular *= Math.pow(0.86, sdt * 10);
+                const deltaAng = est.velAngular * sdt;
+                est.angulo += deltaAng;
+                est.rotacaoAcumuladaAr += deltaAng;
 
-                est.vy = slopePxM * est.vx;
+                const chaoPouso = superf(est.x) - alturaCentroVeiculo;
+                if (est.y >= chaoPouso && est.vy >= 0) {
+                  const impactoVy = est.vy;
+                  est.y = chaoPouso;
+                  est.noChao = true;
+                  est.compressaoSuspensao = Math.min(6, impactoVy * 0.07);
+                  if (impactoVy > 220 && cfg.efeitosEspeciais) {
+                    est.tremorImpactoAte = agoraMs + 200;
+                    est.tremorIntensidade = Math.min(5, impactoVy / 90);
+                  }
+
+                  const slopePxM = (superf(est.x + 0.5) - superf(est.x - 0.5)) / 1.0;
+                  const inclPouso = Math.atan2(slopePxM, 16);
+                  let erroPouso = Math.abs(est.angulo - inclPouso) % (Math.PI * 2);
+                  if (erroPouso > Math.PI) erroPouso = Math.PI * 2 - erroPouso;
+                  if (erroPouso > 0.75 && erroPouso < 2.2) est.vx *= 0.88;
+
+                  est.vy = slopePxM * est.vx;
+                }
               }
             }
           }
@@ -1299,7 +1573,7 @@ export default function HillsideGame({
             if (cfg.efeitosSonoros) tocarEfeitoCorrida('capotar', true);
           }
 
-          // Entrar por cima da montanha (caverna/túnel): bate, amassa e volta alguns metros antes
+          // Entrar por cima da montanha (caverna/túnel)
           if (pista.trechosCobertos) {
             for (let i = 0; i < pista.trechosCobertos.length; i += 1) {
               const t = pista.trechosCobertos[i];
@@ -1368,7 +1642,7 @@ export default function HillsideGame({
             }
           }
 
-          // Verifica capotamento APENAS quando o carro está realmente de ponta-cabeça em relação à pista
+          // Verifica capotamento quando o carro está de ponta-cabeça em relação à pista
           const inclAtualChao = pista.inclinacaoNoX(est.x);
           let angRelativoChao = (est.angulo - inclAtualChao) % (Math.PI * 2);
           if (angRelativoChao > Math.PI) angRelativoChao -= Math.PI * 2;
@@ -1385,10 +1659,12 @@ export default function HillsideGame({
             if (cfg.efeitosSonoros) tocarEfeitoCorrida('capotar', true);
           }
 
-          // Consumo de combustível
-          const consumoBase = carro.consumoCombustivel * (condicaoAtual.multConsumo || 1);
-          const fatorAceleracao = controlesRef.current.acelerar ? 1.35 : 0.45;
-          est.combustivel = Math.max(0, est.combustivel - consumoBase * fatorAceleracao * dt);
+          // Consumo de combustível (só consome após o piloto largar)
+          if (est.largou) {
+            const consumoBase = carro.consumoCombustivel * (condicaoAtual.multConsumo || 1);
+            const fatorAceleracao = controlesRef.current.acelerar ? 1.35 : 0.45;
+            est.combustivel = Math.max(0, est.combustivel - consumoBase * fatorAceleracao * dt);
+          }
 
           // Resgate se ficar sem combustível e parar
           if (est.combustivel <= 0 && Math.abs(est.vx) < 1.2 && est.noChao) {
@@ -1454,10 +1730,17 @@ export default function HillsideGame({
             est.tempoFinalMs = Math.max(100, agoraMs - inicioCorridaMsRef.current);
             if (cfg.efeitosSonoros) tocarEfeitoCorrida('vitoria', true);
 
-            registrarChegadaJogador(meuId, est.tempoFinalMs, carro.id, est.flips);
+            registrarChegadaJogador(
+              meuId,
+              est.tempoFinalMs,
+              carro.id,
+              est.flips,
+              nomeExibicaoAtual
+            );
             emitirEventoJogo({
               tipo: 'CHEGADA',
               jogadorId: meuId,
+              nome: nomeExibicaoAtual,
               tempoMs: est.tempoFinalMs,
               carroId: carro.id,
               flips: est.flips,
@@ -1465,7 +1748,7 @@ export default function HillsideGame({
           }
         }
 
-        // Atualiza som realista do motor + ambiente (eco de caverna/túnel, cachoeira, chuva/neve)
+        // Atualiza som realista do motor + ambiente
         const velocidadeKmhAtual = Math.abs(est.vx) * 3.4;
         const acelerandoAtivo = controlesRef.current.acelerar && !est.finalizou;
         const emMovimento = velocidadeKmhAtual > 3 && !est.finalizou;
@@ -1488,12 +1771,18 @@ export default function HillsideGame({
           proximidadeCachoeira,
         });
 
-        // Envia telemetria de posição aos outros jogadores
+        // Envia telemetria de posição + metadados da sala aos outros jogadores
         if (agoraMs - ultimoEnvioRedeRef.current > 55) {
           ultimoEnvioRedeRef.current = agoraMs;
           emitirEventoJogo({
             tipo: 'PROGRESSO',
+            largadaId: largadaIdRef.current,
+            mapaId: mapaSelecionadoId,
+            distancia: distanciaSelecionada,
+            seed: seedCorrida,
+            condicaoId: condicaoAtual.id,
             jogadorId: meuId,
+            nome: nomeExibicaoAtual,
             x: Number(est.x.toFixed(2)),
             y: Number(est.y.toFixed(2)),
             angulo: Number(est.angulo.toFixed(3)),
@@ -1523,7 +1812,7 @@ export default function HillsideGame({
       }
 
       // -------------------------------------------------------------------
-      // 2. RENDERIZAÇÃO DO CENÁRIO, CAVERNAS EM TELA CHEIA E VEÍCULOS
+      // 2. RENDERIZAÇÃO DO CENÁRIO, CAVERNAS E VEÍCULOS
       // -------------------------------------------------------------------
       const pxPorMetro = 16;
       const tremorImpacto =
@@ -1537,7 +1826,6 @@ export default function HillsideGame({
 
       const fatorCaverna = calcularFatorCaverna(pista, est.x);
 
-      // Céu atmosférico (aparece quando fora da caverna)
       {
         const gradCeu = ctx.createLinearGradient(0, 0, 0, alturaCss);
         gradCeu.addColorStop(0, mapa.ceuTopo);
@@ -1559,43 +1847,15 @@ export default function HillsideGame({
         );
       }
 
-      // Cenário de beira de pista externo
       if (cfg.textura !== 'baixa' && fatorCaverna < 0.9) {
         desenharDecoracaoPista(ctx, pista, camX, camY, larguraCss, pxPorMetro, mapa, cfg.textura);
       }
 
-      // Fundo e teto de Túneis e Cavernas
       desenharFundoTrechosCobertos(ctx, pista, camX, camY, larguraCss, alturaCss, pxPorMetro, mapa);
-
-      // Ambiente de Caverna cobrindo 100% da tela quando o carro entra na caverna
-      if (false) {
-        desenharAmbienteCavernaTelaCheia(
-          ctx,
-          pista,
-          camX,
-          camY,
-          larguraCss,
-          alturaCss,
-          pxPorMetro,
-          agoraMs,
-          mapa,
-          fatorCaverna
-        );
-      }
-
-      // Quedas d'Água (fluxo vertical vindo das montanhas até o leito da pista)
       desenharCachoeirasFundo(ctx, pista, camX, camY, larguraCss, pxPorMetro, agoraMs, mapa);
-
-      // Terreno da pista com barranco rochoso e estrada
       desenharTerreno(ctx, pista, camX, camY, larguraCss, alturaCss, pxPorMetro, mapa, cfg.textura);
-
-      // Rampas, faixas de impulso e abismos
       desenharRecursosEspeciais(ctx, pista, camX, camY, larguraCss, alturaCss, pxPorMetro, agoraMs);
-
-      // Obstáculos na superfície (Pedras, Troncos e espuma da Queda d'Água)
       desenharObstaculosSuperficie(ctx, pista, camX, camY, larguraCss, pxPorMetro, agoraMs, mapa);
-
-      // Marcos de distância + Linha de Chegada
       desenharMarcosELinhaChegada(
         ctx,
         pista,
@@ -1606,7 +1866,6 @@ export default function HillsideGame({
         pxPorMetro
       );
 
-      // Tanques de Combustível na pista
       pista.tanquesCombustivel.forEach((t) => {
         if (est.tanquesPegos.has(t.id)) return;
         const sx = t.x * pxPorMetro - camX;
@@ -1615,7 +1874,6 @@ export default function HillsideGame({
         desenharGalaoCombustivel(ctx, sx, sy);
       });
 
-      // Nitros (N2O) perto da linha de chegada
       pista.nitros.forEach((n) => {
         if (est.nitrosPegos.has(n.id)) return;
         const sx = n.x * pxPorMetro - camX;
@@ -1624,7 +1882,6 @@ export default function HillsideGame({
         desenharCilindroNitro(ctx, sx, sy);
       });
 
-      // Partículas de terra, água, detritos e chamas N2O
       if (cfg.efeitosEspeciais) {
         est.particulas.forEach((p) => {
           ctx.globalAlpha = Math.max(0, p.vida * 2);
@@ -1654,13 +1911,13 @@ export default function HillsideGame({
         ctx.font = 'bold 11px sans-serif';
         ctx.textAlign = 'center';
         ctx.fillText(
-          jogadoresSala[opId]?.nome || `Piloto ${opId.slice(0, 4)}`,
+          jogadoresSala[opId]?.nome || `Piloto ${String(opId).slice(0, 4).toUpperCase()}`,
           opX,
           opY - 36
         );
       });
 
-      // Carro do jogador local (com feixe de farol potente dentro de túneis e cavernas)
+      // Carro do jogador local
       const meuSx = est.x * pxPorMetro - camX;
       const meuSy = est.y - camY;
       const dentroDeTunel = pista.trechosCobertos?.some(
@@ -1694,20 +1951,16 @@ export default function HillsideGame({
         ctx.restore();
       }
 
-      // Portais frontais de Túneis e Cavernas
       desenharPortaisTrechosCobertos(ctx, pista, camX, camY, larguraCss, alturaCss, pxPorMetro, mapa, fatorCaverna);
 
-      // Penumbra atmosférica nas bordas da tela quando dentro da caverna
       if (fatorCaverna > 0.05) {
         desenharVinhetaCaverna(ctx, meuSx, meuSy, larguraCss, alturaCss, fatorCaverna);
       }
 
-      // Camada de primeiro plano externa
       if (cfg.textura === 'alta' && fatorCaverna < 0.5) {
         desenharPrimeiroPlano(ctx, larguraCss, alturaCss, camX, mapa);
       }
 
-      // Clima dinâmico externo (não chove/neva dentro de caverna fechada!)
       if (cfg.efeitosEspeciais && condicaoAtual.clima !== 'limpo' && fatorCaverna < 0.95) {
         ctx.globalAlpha = 1 - fatorCaverna;
         desenharClima(ctx, larguraCss, alturaCss, agoraMs, condicaoAtual.clima);
@@ -1726,9 +1979,11 @@ export default function HillsideGame({
     carroSelecionadoId,
     mapaSelecionadoId,
     distanciaSelecionada,
+    seedCorrida,
     condicaoAtual,
     jogadoresSala,
     meuId,
+    nomeExibicaoAtual,
     emitirEventoJogo,
     registrarChegadaJogador,
   ]);
@@ -1738,7 +1993,26 @@ export default function HillsideGame({
   const mapaAtualObj =
     MAPAS_HILLSIDE.find((m) => m.id === mapaSelecionadoId) || MAPAS_HILLSIDE[0];
 
-  const listaJogadoresIds = Object.keys(jogadoresSala);
+  // Lista de pilotos ordenada pelo ranking de vitórias na sala
+  const listaJogadoresOrdenada = Object.keys(jogadoresSala).sort((a, b) => {
+    const difVitorias = (vitoriasPorJogador[b] || 0) - (vitoriasPorJogador[a] || 0);
+    if (difVitorias !== 0) return difVitorias;
+    if (a === meuId) return -1;
+    if (b === meuId) return 1;
+    const nomeA = jogadoresSala[a]?.nome || a;
+    const nomeB = jogadoresSala[b]?.nome || b;
+    return nomeA.localeCompare(nomeB);
+  });
+
+  const atualizarNomePiloto = (novoValor) => {
+    const limpo = novoValor.slice(0, 18);
+    setMeuNome(limpo);
+    try {
+      localStorage.setItem(CHAVE_NOME_HILLSIDE, limpo.trim());
+    } catch {
+      /* ignora */
+    }
+  };
 
   return (
     <div className="min-h-screen bg-slate-950 text-white flex flex-col select-none overflow-hidden">
@@ -1748,6 +2022,7 @@ export default function HillsideGame({
           <button
             type="button"
             onClick={() => {
+              resetarControles();
               pararMotorAudio();
               voltarHome();
             }}
@@ -1762,7 +2037,7 @@ export default function HillsideGame({
             </h1>
             <p className="text-[11px] text-slate-400">
               Sala <span className="font-mono text-emerald-300 font-bold">{codigoSala}</span> ·{' '}
-              {totalJogadores}/4 pilotos
+              {Math.max(totalJogadores, listaJogadoresOrdenada.length)}/4 pilotos
             </p>
           </div>
         </div>
@@ -1827,14 +2102,28 @@ export default function HillsideGame({
       {fase === 'LOBBY' && (
         <main className="flex-1 max-w-6xl w-full mx-auto p-4 sm:p-6 space-y-6 overflow-y-auto">
           <section className="bg-slate-900 border border-slate-800 rounded-2xl overflow-hidden shadow-xl">
-            <div className="px-4 py-2.5 border-b border-slate-800 flex items-center justify-between text-xs">
+            <div className="px-4 py-2.5 border-b border-slate-800 flex flex-wrap items-center justify-between gap-2 text-xs">
               <span className="font-bold text-amber-300">
                 Garagem · {mapaAtualObj.nome} ({distanciaSelecionada}m)
               </span>
-              <span className="text-slate-400">
-                Pilotos prontos na pista:{' '}
-                <strong className="text-white">{listaJogadoresIds.length}/4</strong>
-              </span>
+
+              <div className="flex items-center gap-3">
+                <label className="flex items-center gap-1.5 text-slate-400">
+                  <span>Seu nome:</span>
+                  <input
+                    type="text"
+                    value={meuNome}
+                    onChange={(e) => atualizarNomePiloto(e.target.value)}
+                    placeholder={souOLider ? 'Admin' : 'Seu apelido'}
+                    maxLength={18}
+                    className="bg-slate-950 border border-slate-700 focus:border-emerald-400 rounded-lg px-2 py-1 text-xs text-white font-semibold w-28 sm:w-36 focus:outline-none select-text"
+                  />
+                </label>
+
+                <span className="text-slate-400">
+                  Prontos: <strong className="text-white">{listaJogadoresOrdenada.length}/4</strong>
+                </span>
+              </div>
             </div>
             <div className="w-full h-44 sm:h-48">
               <canvas ref={garagemCanvasRef} className="w-full h-full block" />
@@ -1904,27 +2193,45 @@ export default function HillsideGame({
             <section className="bg-slate-900 border border-slate-800 rounded-2xl p-5 flex flex-col justify-between gap-4">
               <div>
                 <h2 className="font-bold text-base text-white flex items-center gap-2 mb-3">
-                  <Trophy size={18} className="text-amber-400" /> Placar da Sala
+                  <Trophy size={18} className="text-amber-400" /> Placar de Vencedores
                 </h2>
 
-                <div className="space-y-2 max-h-40 overflow-y-auto pr-1">
-                  {listaJogadoresIds.map((pid) => {
+                <div className="space-y-2 max-h-44 overflow-y-auto pr-1">
+                  {listaJogadoresOrdenada.map((pid, idx) => {
                     const info = jogadoresSala[pid];
                     const carroJog =
                       CARROS_HILLSIDE.find((c) => c.id === info?.carroId) || CARROS_HILLSIDE[0];
                     const wins = vitoriasPorJogador[pid] || 0;
+                    const nomePiloto = info?.nome || `Piloto ${String(pid).slice(0, 4).toUpperCase()}`;
+                    const emPrimeiroComVitoria = idx === 0 && wins > 0;
+
                     return (
                       <div
                         key={pid}
-                        className="flex items-center justify-between bg-slate-950/70 border border-slate-800 rounded-xl px-3 py-2 text-xs"
+                        className={`flex items-center justify-between rounded-xl px-3 py-2 text-xs border ${
+                          emPrimeiroComVitoria
+                            ? 'bg-amber-500/15 border-amber-400/50'
+                            : 'bg-slate-950/70 border-slate-800'
+                        }`}
                       >
-                        <div>
-                          <span className="font-bold text-slate-100">
-                            {pid === meuId ? `${info?.nome} (Você)` : info?.nome}
+                        <div className="flex items-center gap-2.5 min-w-0">
+                          <span
+                            className={`font-black w-5 text-center shrink-0 ${
+                              emPrimeiroComVitoria ? 'text-amber-300' : 'text-slate-400'
+                            }`}
+                          >
+                            {idx + 1}º
                           </span>
-                          <div className="text-[11px] text-slate-400">{carroJog.nome}</div>
+                          <div className="truncate">
+                            <div className="font-bold text-slate-100 truncate">
+                              {pid === meuId ? `${nomePiloto} (Você)` : nomePiloto}
+                            </div>
+                            <div className="text-[11px] text-slate-400 truncate">
+                              {carroJog.nome}
+                            </div>
+                          </div>
                         </div>
-                        <span className="bg-amber-500/20 text-amber-300 border border-amber-500/30 px-2.5 py-1 rounded-full font-bold">
+                        <span className="bg-amber-500/20 text-amber-300 border border-amber-500/30 px-2.5 py-1 rounded-full font-bold shrink-0">
                           {wins} {wins === 1 ? 'vitória' : 'vitórias'}
                         </span>
                       </div>
@@ -1932,24 +2239,27 @@ export default function HillsideGame({
                   })}
                 </div>
 
-                {listaJogadoresIds.length > 1 && (
+                {listaJogadoresOrdenada.length > 1 && (
                   <div className="mt-3 pt-3 border-t border-slate-800">
                     <p className="text-[11px] font-semibold text-slate-400 mb-1.5">
                       Seus confrontos diretos:
                     </p>
                     <div className="space-y-1">
-                      {listaJogadoresIds
+                      {listaJogadoresOrdenada
                         .filter((pid) => pid !== meuId)
                         .map((opId) => {
                           const minhasVitorias = confrontosDiretos[`${meuId}>${opId}`] || 0;
                           const vitoriasDele = confrontosDiretos[`${opId}>${meuId}`] || 0;
+                          const nomeOponente =
+                            jogadoresSala[opId]?.nome ||
+                            `Piloto ${String(opId).slice(0, 4).toUpperCase()}`;
                           return (
                             <div
                               key={opId}
                               className="flex justify-between text-[11px] text-slate-300 bg-slate-800/50 px-2.5 py-1 rounded-lg"
                             >
-                              <span>vs {jogadoresSala[opId]?.nome || 'Oponente'}</span>
-                              <span className="font-mono font-bold text-emerald-300">
+                              <span className="truncate">vs {nomeOponente}</span>
+                              <span className="font-mono font-bold text-emerald-300 shrink-0">
                                 {minhasVitorias} x {vitoriasDele}
                               </span>
                             </div>
@@ -2167,10 +2477,16 @@ export default function HillsideGame({
                   onTouchEnd={() => {
                     controlesRef.current.frear = false;
                   }}
+                  onTouchCancel={() => {
+                    controlesRef.current.frear = false;
+                  }}
                   onMouseDown={() => {
                     controlesRef.current.frear = true;
                   }}
                   onMouseUp={() => {
+                    controlesRef.current.frear = false;
+                  }}
+                  onMouseLeave={() => {
                     controlesRef.current.frear = false;
                   }}
                   className="pointer-events-auto w-24 h-20 rounded-2xl bg-rose-600/85 active:bg-rose-500 border-2 border-rose-300/60 text-white font-extrabold text-xs flex flex-col items-center justify-center shadow-xl"
@@ -2207,10 +2523,16 @@ export default function HillsideGame({
                     onTouchEnd={() => {
                       controlesRef.current.acelerar = false;
                     }}
+                    onTouchCancel={() => {
+                      controlesRef.current.acelerar = false;
+                    }}
                     onMouseDown={() => {
                       controlesRef.current.acelerar = true;
                     }}
                     onMouseUp={() => {
+                      controlesRef.current.acelerar = false;
+                    }}
+                    onMouseLeave={() => {
                       controlesRef.current.acelerar = false;
                     }}
                     className="w-24 h-20 rounded-2xl bg-emerald-600/85 active:bg-emerald-500 border-2 border-emerald-300/60 text-white font-extrabold text-xs flex flex-col items-center justify-center shadow-xl"
@@ -2234,47 +2556,57 @@ export default function HillsideGame({
                   </div>
 
                   <div className="space-y-2">
-                    {resultadosCorrida.map((res) => {
-                      const infoJog = jogadoresSala[res.jogadorId];
-                      const carroRes =
-                        CARROS_HILLSIDE.find((c) => c.id === res.carroId) || CARROS_HILLSIDE[0];
-                      const totalWins = vitoriasPorJogador[res.jogadorId] || 0;
-                      return (
-                        <div
-                          key={res.jogadorId}
-                          className={`flex items-center justify-between p-3 rounded-xl border ${
-                            res.posicao === 1
-                              ? 'bg-amber-500/15 border-amber-400/60'
-                              : 'bg-slate-950/70 border-slate-800'
-                          }`}
-                        >
-                          <div className="flex items-center gap-3">
-                            <span className="text-lg font-black text-amber-300 w-6">
-                              {res.posicao}º
-                            </span>
-                            <div>
-                              <div className="font-bold text-sm text-white">
-                                {res.jogadorId === meuId
-                                  ? `${infoJog?.nome || 'Você'} (Você)`
-                                  : infoJog?.nome || `Piloto ${res.jogadorId.slice(0, 4)}`}
-                              </div>
-                              <div className="text-[11px] text-slate-400">
-                                {carroRes.nome} · {res.flips} flips
-                              </div>
-                            </div>
-                          </div>
+                    {[...resultadosCorrida]
+                      .sort((a, b) => a.tempoMs - b.tempoMs)
+                      .map((res, idx) => {
+                        const posicaoReal = idx + 1;
+                        const infoJog = jogadoresSala[res.jogadorId];
+                        const carroRes =
+                          CARROS_HILLSIDE.find((c) => c.id === res.carroId) || CARROS_HILLSIDE[0];
+                        const totalWins = vitoriasPorJogador[res.jogadorId] || 0;
+                        const nomeExibir =
+                          infoJog?.nome ||
+                          res.nome ||
+                          `Piloto ${String(res.jogadorId).slice(0, 4).toUpperCase()}`;
 
-                          <div className="text-right">
-                            <div className="font-mono font-bold text-xs text-emerald-300">
-                              {formatarTempo(res.tempoMs)}
+                        return (
+                          <div
+                            key={res.jogadorId}
+                            className={`flex items-center justify-between p-3 rounded-xl border ${
+                              posicaoReal === 1
+                                ? 'bg-amber-500/15 border-amber-400/60'
+                                : 'bg-slate-950/70 border-slate-800'
+                            }`}
+                          >
+                            <div className="flex items-center gap-3 min-w-0">
+                              <span
+                                className={`text-lg font-black w-7 shrink-0 ${
+                                  posicaoReal === 1 ? 'text-amber-300' : 'text-slate-300'
+                                }`}
+                              >
+                                {posicaoReal}º
+                              </span>
+                              <div className="truncate">
+                                <div className="font-bold text-sm text-white truncate">
+                                  {res.jogadorId === meuId ? `${nomeExibir} (Você)` : nomeExibir}
+                                </div>
+                                <div className="text-[11px] text-slate-400 truncate">
+                                  {carroRes.nome} · {res.flips} flips
+                                </div>
+                              </div>
                             </div>
-                            <div className="text-[10px] text-amber-300">
-                              {totalWins} {totalWins === 1 ? 'vitória' : 'vitórias'} no total
+
+                            <div className="text-right shrink-0">
+                              <div className="font-mono font-bold text-xs text-emerald-300">
+                                {formatarTempo(res.tempoMs)}
+                              </div>
+                              <div className="text-[10px] text-amber-300">
+                                {totalWins} {totalWins === 1 ? 'vitória' : 'vitórias'} no total
+                              </div>
                             </div>
                           </div>
-                        </div>
-                      );
-                    })}
+                        );
+                      })}
                   </div>
 
                   <button
@@ -2473,7 +2805,7 @@ export default function HillsideGame({
 }
 
 // ===========================================================================
-// FUNÇÕES DE DESENHO 2D DO CANVAS (PAISAGEM, CAVERNAS TELA CHEIA E CARROS)
+// FUNÇÕES DE DESENHO 2D DO CANVAS (PAISAGEM, CAVERNAS E VEÍCULOS)
 // ===========================================================================
 function desenharPaisagemEmMovimento(ctx, w, h, camX, agoraMs, mapa, progresso, textura) {
   const solX = w * 0.8 - ((camX * 0.015) % (w * 0.4));
@@ -2575,117 +2907,6 @@ function desenharNuvem(ctx, x, y, escala, cor) {
   ctx.restore();
 }
 
-// Renderiza o interior completo da caverna ocupando 100% da tela
-function desenharAmbienteCavernaTelaCheia(
-  ctx,
-  pista,
-  camX,
-  camY,
-  w,
-  h,
-  pxPorMetro,
-  agoraMs,
-  mapa,
-  fatorCaverna
-) {
-  ctx.save();
-  ctx.globalAlpha = fatorCaverna;
-
-  const corFundoTopo = mapa.id === 'geleira-alpina' ? '#020617' : '#090707';
-  const corFundoBase = mapa.corCaverna || '#1c1917';
-  const gradCav = ctx.createLinearGradient(0, 0, 0, h);
-  gradCav.addColorStop(0, corFundoTopo);
-  gradCav.addColorStop(0.55, corFundoBase);
-  gradCav.addColorStop(1, '#090707');
-  ctx.fillStyle = gradCav;
-  ctx.fillRect(0, 0, w, h);
-
-  ctx.fillStyle = mapa.id === 'geleira-alpina' ? '#0c2340' : '#26211e';
-  for (let i = -1; i <= Math.ceil(w / 140) + 1; i += 1) {
-    const mundoIdx = Math.floor((camX * 0.25) / 140) + i;
-    const rx = i * 140 - ((camX * 0.25) % 140);
-    const larguraPilar = 65 + (Math.abs(mundoIdx * 29) % 45);
-    ctx.beginPath();
-    ctx.moveTo(rx, 0);
-    ctx.lineTo(rx + larguraPilar, 0);
-    ctx.lineTo(rx + larguraPilar * 0.72, h * 0.48);
-    ctx.lineTo(rx + larguraPilar * 0.92, h);
-    ctx.lineTo(rx - 15, h);
-    ctx.lineTo(rx + larguraPilar * 0.22, h * 0.52);
-    ctx.closePath();
-    ctx.fill();
-  }
-
-  const corCristal =
-    mapa.id === 'geleira-alpina'
-      ? '#38bdf8'
-      : mapa.id === 'deserto-canyon'
-        ? '#f59e0b'
-        : '#34d399';
-  for (let i = 0; i <= Math.ceil(w / 170) + 1; i += 1) {
-    const mundoIdx = Math.floor((camX * 0.4) / 170) + i;
-    const cx = i * 170 - ((camX * 0.4) % 170) + 40;
-    const cy = 95 + (Math.abs(mundoIdx * 53) % Math.max(80, Math.floor(h * 0.45)));
-    const pulso = 0.55 + Math.sin(agoraMs * 0.004 + mundoIdx) * 0.25;
-
-    const brilho = ctx.createRadialGradient(cx, cy, 2, cx, cy, 34);
-    brilho.addColorStop(0, corCristal);
-    brilho.addColorStop(1, 'rgba(0, 0, 0, 0)');
-    ctx.globalAlpha = fatorCaverna * 0.35 * pulso;
-    ctx.fillStyle = brilho;
-    ctx.beginPath();
-    ctx.arc(cx, cy, 34, 0, Math.PI * 2);
-    ctx.fill();
-
-    ctx.globalAlpha = fatorCaverna * 0.85;
-    ctx.fillStyle = corCristal;
-    ctx.beginPath();
-    ctx.moveTo(cx - 5, cy + 7);
-    ctx.lineTo(cx, cy - 9);
-    ctx.lineTo(cx + 6, cy + 5);
-    ctx.closePath();
-    ctx.fill();
-  }
-
-  ctx.globalAlpha = fatorCaverna;
-
-  const passo = 14;
-  ctx.beginPath();
-  ctx.moveTo(0, 0);
-  for (let sx = 0; sx <= w + passo; sx += passo) {
-    const mx = (sx + camX) / pxPorMetro;
-    const recorteRocha = Math.sin(mx * 0.35) * 9 + Math.cos(mx * 0.85) * 5;
-    const yTeto = pista.alturaNoX(mx) - camY - 104 + recorteRocha;
-    ctx.lineTo(sx, Math.max(24, yTeto));
-  }
-  ctx.lineTo(w, 0);
-  ctx.closePath();
-  ctx.fillStyle = mapa.corRochaSubsolo || '#292524';
-  ctx.fill();
-
-  ctx.strokeStyle = '#0c0a09';
-  ctx.lineWidth = 3;
-  ctx.stroke();
-
-  const inicioM = Math.floor(camX / pxPorMetro) - 2;
-  const fimM = Math.ceil((camX + w) / pxPorMetro) + 2;
-  ctx.fillStyle = '#3f3a36';
-  for (let m = inicioM; m <= fimM; m += 4) {
-    const sx = m * pxPorMetro - camX;
-    const recorteRocha = Math.sin(m * 0.35) * 9 + Math.cos(m * 0.85) * 5;
-    const yTeto = Math.max(24, pista.alturaNoX(m) - camY - 104 + recorteRocha);
-    const compEstal = 14 + (Math.abs(m * 17) % 24);
-    ctx.beginPath();
-    ctx.moveTo(sx - 7, yTeto - 2);
-    ctx.lineTo(sx, yTeto + compEstal);
-    ctx.lineTo(sx + 7, yTeto - 2);
-    ctx.closePath();
-    ctx.fill();
-  }
-
-  ctx.restore();
-}
-
 function desenharVinhetaCaverna(ctx, meuSx, meuSy, w, h, fatorCaverna) {
   ctx.save();
   const gradEscuro = ctx.createRadialGradient(
@@ -2721,19 +2942,20 @@ function desenharFundoTrechosCobertos(ctx, pista, camX, camY, w, h, pxPorMetro, 
     const yTopoMont = (mx) => {
       const u = (mx - t.xInicio) / (t.xFim - t.xInicio);
       return (
-        yTetoDe(mx) - 40 - altMont * Math.pow(Math.max(0, Math.sin(Math.PI * u)), 0.5) +
+        yTetoDe(mx) -
+        40 -
+        altMont * Math.pow(Math.max(0, Math.sin(Math.PI * u)), 0.5) +
         Math.sin(mx * 1.7 + t.id) * 5
       );
     };
 
-    // 1. Interior (entre o teto e o chão)
     ctx.beginPath();
     mxs.forEach((mx, i) => (i ? ctx.lineTo(sxDe(mx), yTetoDe(mx)) : ctx.moveTo(sxDe(mx), yTetoDe(mx))));
     for (let i = N; i >= 0; i -= 1) ctx.lineTo(sxDe(mxs[i]), ySoloDe(mxs[i]));
     ctx.closePath();
     ctx.fillStyle = t.tipo === 'tunel' ? '#0f172a' : mapa.corCaverna || '#1c1917';
     ctx.fill();
-    // Escurece gradualmente conforme se afasta das bocas (luz natural entrando)
+
     const gi = ctx.createLinearGradient(sxIni, 0, sxFim, 0);
     gi.addColorStop(0, 'rgba(0,0,0,0)');
     gi.addColorStop(0.2, 'rgba(0,0,0,0.5)');
@@ -2742,7 +2964,6 @@ function desenharFundoTrechosCobertos(ctx, pista, camX, camY, w, h, pxPorMetro, 
     ctx.fillStyle = gi;
     ctx.fill();
 
-    // 2. Montanha em cima: aparece conforme a pista se aproxima
     ctx.beginPath();
     mxs.forEach((mx, i) => (i ? ctx.lineTo(sxDe(mx), yTopoMont(mx)) : ctx.moveTo(sxDe(mx), yTopoMont(mx))));
     for (let i = N; i >= 0; i -= 1) ctx.lineTo(sxDe(mxs[i]), yTetoDe(mxs[i]));
@@ -2801,7 +3022,6 @@ function desenharPortaisTrechosCobertos(ctx, pista, camX, camY, w, h, pxPorMetro
       const yTeto = ySolo - t.alturaTeto;
 
       if (t.tipo === 'tunel') {
-        // Moldura de concreto só na parte de cima (não cobre mais a passagem do carro)
         ctx.fillStyle = '#94a3b8';
         ctx.fillRect(sx - 12, yTeto - 12, 24, 16);
         ctx.fillStyle = '#f59e0b';
@@ -2815,7 +3035,6 @@ function desenharPortaisTrechosCobertos(ctx, pista, camX, camY, w, h, pxPorMetro
           ctx.fillText('TÚNEL', sx, yTeto - 24);
         }
       } else {
-        // Dentes de rocha na boca da caverna
         ctx.fillStyle = mapa.corRochaSubsolo || '#292524';
         for (let k = -1; k <= 1; k += 1) {
           ctx.beginPath();
@@ -2851,7 +3070,7 @@ function desenharFarolVeiculo(ctx, sx, sy, angulo, intensidade = 1) {
   ctx.restore();
 }
 
-function desenharCachoeirasFundo(ctx, pista, camX, camY, w, pxPorMetro, agoraMs, mapa) {
+function desenharCachoeirasFundo(ctx, pista, camX, camY, w, pxPorMetro, agoraMs) {
   if (!pista.obstaculos) return;
 
   pista.obstaculos.forEach((obs) => {
@@ -2865,7 +3084,6 @@ function desenharCachoeirasFundo(ctx, pista, camX, camY, w, pxPorMetro, agoraMs,
     const lw = larguraPx * 0.8;
     const x0 = sx - lw / 2;
 
-    // Paredão rochoso irregular de onde a água despenca
     const gRocha = ctx.createLinearGradient(0, yTopo, 0, ySolo);
     gRocha.addColorStop(0, '#334155');
     gRocha.addColorStop(1, '#1e293b');
@@ -2882,7 +3100,6 @@ function desenharCachoeirasFundo(ctx, pista, camX, camY, w, pxPorMetro, agoraMs,
     ctx.closePath();
     ctx.fill();
 
-    // Corpo da água: bordas suaves e transparência
     const gh = ctx.createLinearGradient(x0, 0, x0 + lw, 0);
     gh.addColorStop(0, 'rgba(186,230,253,0)');
     gh.addColorStop(0.12, 'rgba(186,230,253,0.55)');
@@ -2899,7 +3116,6 @@ function desenharCachoeirasFundo(ctx, pista, camX, camY, w, pxPorMetro, agoraMs,
     ctx.fillStyle = gv;
     ctx.fillRect(x0 + lw * 0.04, yTopo, lw * 0.92, ySolo - yTopo);
 
-    // Fios de água descendo em velocidades diferentes (sem tracejado)
     const cols = Math.max(10, Math.round(lw / 9));
     ctx.lineCap = 'round';
     for (let i = 0; i < cols; i += 1) {
@@ -2930,7 +3146,7 @@ function desenharCachoeirasFundo(ctx, pista, camX, camY, w, pxPorMetro, agoraMs,
   });
 }
 
-function desenharObstaculosSuperficie(ctx, pista, camX, camY, w, pxPorMetro, agoraMs, mapa) {
+function desenharObstaculosSuperficie(ctx, pista, camX, camY, w, pxPorMetro, agoraMs) {
   if (!pista.obstaculos) return;
 
   pista.obstaculos.forEach((obs) => {
@@ -2940,7 +3156,6 @@ function desenharObstaculosSuperficie(ctx, pista, camX, camY, w, pxPorMetro, ago
     const incl = pista.inclinacaoNoX(obs.x);
 
     if (obs.tipo === 'cachoeira') {
-      // Apenas névoa suave subindo da base da queda
       const lw = obs.largura * pxPorMetro * 0.8;
       for (let k = 0; k < 6; k += 1) {
         const fase = (agoraMs * 0.0006 + k / 6) % 1;
