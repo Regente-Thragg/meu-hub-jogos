@@ -18,6 +18,7 @@ export default function MenuJogos({
   aoEntrarSala,
   aoAbrirAjuda,
   acoesTopo,
+  acaoAssistenteIA,
 }) {
   const ultimoHoverRef = useRef(0);
   const [filtroNome, setFiltroNome] = useState('');
@@ -182,42 +183,43 @@ export default function MenuJogos({
         </section>
       </main>
 
-      {/* Barra fixa na parte inferior para entrar em uma sala */}
+      {/* Barra fixa na parte inferior central para entrar em uma sala + Assistente IA */}
       <section
-        aria-label="Entrar em uma sala"
+        aria-label="Entrar em uma sala e Assistente IA"
         className="fixed bottom-0 inset-x-0 z-30 border-t border-slate-800 bg-slate-900/95 backdrop-blur-md shadow-[0_-10px_30px_rgba(0,0,0,0.45)]"
       >
-        <div className="max-w-5xl mx-auto px-4 py-3 sm:py-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 sm:gap-4">
-          <div className="flex items-center gap-3 min-w-0">
-            <div className="w-9 h-9 sm:w-10 sm:h-10 rounded-xl bg-indigo-600/20 border border-indigo-500/30 text-indigo-300 flex items-center justify-center shrink-0">
-              <LogIn size={20} />
+        <div className="max-w-5xl mx-auto px-4 py-3 flex flex-wrap items-center justify-center gap-2.5 sm:gap-3">
+          <div className="hidden md:flex items-center gap-2.5 mr-1">
+            <div className="w-9 h-9 rounded-xl bg-indigo-600/20 border border-indigo-500/30 text-indigo-300 flex items-center justify-center shrink-0">
+              <LogIn size={18} />
             </div>
-            <div className="min-w-0">
-              <h2 className="font-bold text-sm sm:text-base leading-tight">Já tem um código?</h2>
-              <p className="text-xs sm:text-sm text-slate-400 truncate">
-                Digite o código da sala para entrar na partida de um amigo.
-              </p>
+            <div className="leading-tight">
+              <h2 className="font-bold text-sm">Já tem um código?</h2>
+              <p className="text-xs text-slate-400">Entre na sala de um amigo.</p>
             </div>
           </div>
 
-          <form onSubmit={aoEntrarSala} className="flex gap-2 w-full sm:w-80 md:w-96 shrink-0">
+          <form onSubmit={aoEntrarSala} className="flex items-center gap-2">
             <input
               type="text"
-              placeholder="Código da Sala"
+              placeholder="Código"
               value={inputSala}
               onChange={(e) => setInputSala(e.target.value)}
               aria-label="Código da Sala"
-              className="flex-1 min-w-0 bg-slate-950/90 border border-slate-700 rounded-xl px-4 py-2 text-sm text-white uppercase placeholder-slate-500 focus:outline-none focus:border-indigo-500 font-mono tracking-wider"
+              className="w-28 sm:w-36 bg-slate-950/90 border border-slate-700 rounded-xl px-3.5 py-2 text-sm text-white uppercase placeholder-slate-500 focus:outline-none focus:border-indigo-500 font-mono tracking-wider"
               maxLength={4}
             />
             <button
               type="submit"
               disabled={!conectado}
-              className="bg-indigo-600 hover:bg-indigo-500 transition px-6 py-2 rounded-xl text-sm font-semibold cursor-pointer shadow disabled:opacity-50 disabled:cursor-not-allowed shrink-0"
+              className="h-[38px] bg-indigo-600 hover:bg-indigo-500 transition px-5 rounded-xl text-sm font-semibold cursor-pointer shadow disabled:opacity-50 disabled:cursor-not-allowed shrink-0"
             >
               Entrar
             </button>
           </form>
+
+          {/* Ícone/botão do Assistente IA fixo imediatamente à direita do botão Entrar */}
+          {acaoAssistenteIA}
         </div>
       </section>
     </div>

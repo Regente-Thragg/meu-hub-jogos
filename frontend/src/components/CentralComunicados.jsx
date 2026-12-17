@@ -6,10 +6,41 @@ import {
   Volume2,
   Wrench,
   ShieldCheck,
+  Bot,
 } from 'lucide-react';
 import { tocarSom } from '../utils/audio';
 
 const ATUALIZACOES_HUB = [
+  {
+    id: 'v2.10',
+    versao: 'v2.10',
+    categoria: 'jogos',
+    tag: 'Motores de IA',
+    data: 'Atualização Atual',
+    titulo: '🧠 Novos Motores de IA: Damas, Xadrez e Summit Rush Racing',
+    texto:
+      'Adicionados três módulos dedicados de motor de IA em frontend/src/services/ — iaMotorDama.js (Damas), iaMotorXadrez.js (Xadrez) e iaMotorHillside.js (Summit Rush Racing) — trabalhando junto ao iaParceiroJogo.js para dar suporte especializado ao Parceiro IA nessas partidas.',
+  },
+  {
+    id: 'v2.9',
+    versao: 'v2.9',
+    categoria: 'jogos',
+    tag: 'Parceiro IA Multiplayer',
+    data: 'IA nas Salas',
+    titulo: '✨ Parceiro IA nas Salas (2+ Jogadores) & Estabilidade Gemini',
+    texto:
+      'Integração do serviço iaParceiroJogo.js com o servidor (IA_PARCEIRO) para destravar e jogar partidas reais com você — incluindo UNO (Coringa, +4 e aviso de UNO automáticos), Batalha Naval, Stop!, Jogo da Minhoca, Dominó, Jogo da Velha, Forca e Pedra, Papel e Tesoura, com liberação automática da vaga quando um amigo real entra. Também atualizamos os modelos do Gemini (gemini-3.8-flash / gemini-flash-latest / gemini-flash-lite-latest) com retry para erros 503/429 e sanitização do histórico.',
+  },
+  {
+    id: 'v2.8',
+    versao: 'v2.8',
+    categoria: 'sistema',
+    tag: 'Inteligência Artificial',
+    data: 'Assistente & Voz',
+    titulo: '🤖 Assistente IA do Hub, Ditado por Voz e Modo Live',
+    texto:
+      'Estreia do AssistenteIA.jsx conectado ao Google Gemini, posicionado ao lado direito de "Entrar" na barra inferior e flutuante nas partidas. Traz conversa por texto, ditado contínuo por voz (Web Speech API), Modo Live com respostas em voz alta (respeitando o botão Som/Mudo), explicação de regras e atalhos automáticos via Function Calling.',
+  },
   {
     id: 'v2.7',
     versao: 'v2.7',
@@ -156,6 +187,17 @@ export default function CentralComunicados({ aberto, onFechar }) {
       ? ATUALIZACOES_HUB
       : ATUALIZACOES_HUB.filter((item) => item.categoria === filtro);
 
+  const renderIconeTag = (item) => {
+    if (item.id === 'v2.8' || item.id === 'v2.9' || item.id === 'v2.10') {
+      return <Bot size={12} />;
+    }
+    return item.categoria === 'jogos' ? (
+      <Gamepad2 size={12} />
+    ) : (
+      <Wrench size={12} />
+    );
+  };
+
   return (
     <div
       onClick={handleFechar}
@@ -244,11 +286,7 @@ export default function CentralComunicados({ aberto, onFechar }) {
               <div key={item.id} className="space-y-1.5">
                 <div className="flex justify-between items-center text-[11px] px-1">
                   <span className="inline-flex items-center gap-1.5 font-semibold text-emerald-400">
-                    {item.categoria === 'jogos' ? (
-                      <Gamepad2 size={12} />
-                    ) : (
-                      <Wrench size={12} />
-                    )}
+                    {renderIconeTag(item)}
                     {item.tag}
                   </span>
                   <span className="text-slate-400 font-mono text-[10px]">

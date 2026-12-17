@@ -6,6 +6,7 @@ import ToastContainer from './components/Toast';
 import MenuJogos from './components/MenuJogos';
 import Ajuda from './components/Ajuda';
 import CentralComunicados from './components/CentralComunicados';
+import AssistenteIA from './components/AssistenteIA';
 import {
   iniciarTrilha,
   pararTrilha,
@@ -374,17 +375,31 @@ export default function App() {
       )}
 
       {emJogo && JogoAtual ? (
-        modoSoloAtivo ? (
-          <JogoAtual voltarHome={voltarHome} />
-        ) : (
-          <JogoAtual
-            socket={socket}
+        <>
+          {modoSoloAtivo ? (
+            <JogoAtual voltarHome={voltarHome} />
+          ) : (
+            <JogoAtual
+              socket={socket}
+              codigoSala={codigoSala}
+              voltarHome={voltarHome}
+              totalJogadores={totalJogadores}
+              lider={lider}
+            />
+          )}
+          <AssistenteIA
+            variant="floating"
+            conectado={conectado}
             codigoSala={codigoSala}
-            voltarHome={voltarHome}
-            totalJogadores={totalJogadores}
+            jogoAtual={jogoAtual}
+            totalJogadores={modoSoloAtivo ? 1 : totalJogadores}
             lider={lider}
+            onAbrirAjuda={() => {
+              voltarHome();
+              setAjudaAberta(true);
+            }}
           />
-        )
+        </>
       ) : ajudaAberta ? (
         <Ajuda aoVoltar={() => setAjudaAberta(false)} />
       ) : (
@@ -396,6 +411,17 @@ export default function App() {
           aoEntrarSala={entrarSala}
           aoAbrirAjuda={() => setAjudaAberta(true)}
           acoesTopo={acoesTopo}
+          acaoAssistenteIA={
+            <AssistenteIA
+              variant="inline-bar"
+              conectado={conectado}
+              codigoSala={codigoSala}
+              jogoAtual={jogoAtual}
+              totalJogadores={totalJogadores}
+              lider={lider}
+              onAbrirAjuda={() => setAjudaAberta(true)}
+            />
+          }
         />
       )}
 
